@@ -1,7 +1,10 @@
 // Cableado del DOM: cuatro pasos (Fotos, Estilo, Ajustes, Exportar).
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
-import { loadPhoto } from '../core/photos.js';
+import { loadPhoto, downscaleSize } from '../core/photos.js';
+import {
+  createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, MAX_PHOTO_SIDE, THUMB_SIDE,
+} from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
@@ -295,12 +298,23 @@ function attachGestures(canvas) {
 
 /* ---------- Navegación ---------- */
 function go(next) {
+  const leavingAdjust = state.step === 3 && next.step !== 3 && next.photos.length > 0;
+  if (next.step === 3 && next.photos.length > 0) reachedAdjust = true;
   state = next;
   renderChrome();
   renderStep();
   stage.scrollTop = 0;
+  // Guardado automático al salir de Ajustes: no bloquea y, si falla, avisa sin perder nada.
+  if (leavingAdjust) saveProject(state).catch((e) => notify(storageErrorMessage(e), 'error'));
 }
 function renderChrome() {
+  document.body.classList.toggle('in-projects', inProjects);
+  $('#btn-projects').textContent = inProjects ? 'Volver' : 'Mis collages';
+  if (inProjects) {
+    $('#step-count').textContent = 'Guardados en este móvil';
+    $('#step-name').textContent = 'Mis collages';
+    return;
+  }
   $('#step-count').textContent = `Paso ${state.step} de 4`;
   $('#step-name').textContent = STEPS[state.step - 1];
   $('#btn-back').style.display = state.step > 1 ? '' : 'none';
@@ -338,6 +352,7 @@ function syncPalette() {
   state = setPalette(state, suggestPalette(colors));
 }
 function renderStep() {
+  if (inProjects) return;
   syncPalette();
   clearTimeout(gestureTimer); gestureTimer = 0; dragOverlay = null;
   stage.innerHTML = '';
@@ -647,8 +662,10 @@ function stepExportar() {
   const share = el('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'share' }, 'Compartir');
   const save = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'save' }, 'Guardar en el móvil');
   if (!hasPhotos) { share.disabled = true; save.disabled = true; }
+  const keep = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'project' }, 'Guardar proyecto');
+  if (!hasPhotos) keep.disabled = true;
   const actions = el('div', { class: 'export-actions' });
-  actions.append(share, save);
+  actions.append(share, save, keep);
   card.append(actions);
   const note = isCarousel()
     ? `Se guardan ${state.slides} imágenes PNG de ${panoramaSize(state.slides).w / state.slides} x ${panoramaSize(state.slides).h} px, numeradas en orden. Súbelas a Instagram en ese orden como un solo carrusel.`
@@ -657,7 +674,8 @@ function stepExportar() {
   card.append(el('p', { class: 'note', style: 'font-size:12px' }, 'Compartir abre el menú de tu móvil (Instagram, WhatsApp, etc.). Guardar deja el archivo en Descargas.'));
   const status = el('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, '');
   card.append(status);
-  const buttons = [share, save];
+  const buttons = [share, save, keep];
+  keep.addEventListener('click', () => saveProjectFromButton(buttons, keep, status));
   share.addEventListener('click', () => runExport('share', buttons, share, status));
   save.addEventListener('click', () => runExport('save', buttons, save, status));
   stage.append(card);
@@ -702,6 +720,221 @@ async function runExport(action, buttons, pressed, status) {
     pressed.textContent = BUTTON_LABELS[action];
   }
 }
+
+/* ---------- Proyectos guardados ---------- */
+const store = createProjectStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
+let project = { id: null, name: '' }; // proyecto abierto (null = aún sin guardar)
+let reachedAdjust = false;            // ya se llegó a Ajustes: vale la pena guardar al cambiar de proyecto
+let blobCache = new Map();            // id de foto -> JPEG ya codificado (evita recodificar al guardar de nuevo)
+let saveChain = Promise.resolve();    // los guardados se hacen de uno en uno
+let inProjects = false;
+let thumbUrls = [];
+let toastTimer = 0;
+
+const toBlob = (canvas, type, quality) => new Promise((resolve, reject) => {
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('No se pudo preparar la imagen para guardarla.'))), type, quality);
+});
+const dateLabel = (ms) => new Date(ms).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function notify(message, kind = 'info') {
+  let t = $('#toast');
+  if (!t) { t = el('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' }); document.body.append(t); }
+  t.textContent = message;
+  t.className = `toast${kind === 'error' ? ' is-error' : ''} is-on`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('is-on'), kind === 'error' ? 9000 : 3200);
+}
+
+async function photoBlob(photo) {
+  const hit = blobCache.get(photo.id);
+  if (hit) return hit;
+  const { w, h } = downscaleSize(photo.width, photo.height, MAX_PHOTO_SIDE);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, w, h); // los PNG con transparencia no pueden ir a JPEG sin fondo
+  g.drawImage(photo.bitmap, 0, 0, w, h);
+  const blob = await toBlob(c, 'image/jpeg', 0.9);
+  c.width = 0; c.height = 0;
+  blobCache.set(photo.id, blob);
+  return blob;
+}
+function thumbBlob() {
+  const { width, height } = formatSize(canvasFormat(), THUMB_SIDE);
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  paint(c, styleById(state.styleId), state.photos, { preview: false });
+  return toBlob(c, 'image/png').finally(() => { c.width = 0; c.height = 0; });
+}
+
+// Guarda el proyecto abierto (o crea uno). Si falla, el estado en pantalla no se toca.
+function saveProject(snap) {
+  const work = async () => {
+    const id = project.id || newProjectId();
+    const photos = [];
+    for (const p of snap.photos) photos.push({ id: p.id, blob: await photoBlob(p) });
+    const thumb = await thumbBlob();
+    const name = (snap.text.title || '').trim() || project.name || `Collage ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
+    await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos });
+    project = { id, name };
+  };
+  const p = saveChain.then(work, work);
+  saveChain = p.catch(() => {});
+  return p;
+}
+
+async function saveProjectFromButton(buttons, pressed, status) {
+  if (buttons.some((b) => b.disabled)) return;
+  buttons.forEach((b) => { b.disabled = true; });
+  pressed.textContent = 'Guardando…';
+  status.style.color = '';
+  status.textContent = '';
+  try {
+    await saveProject(state);
+    reachedAdjust = true;
+    status.textContent = 'Proyecto guardado. Lo encuentras en Mis collages.';
+  } catch (e) {
+    status.textContent = storageErrorMessage(e);
+    status.style.color = 'var(--acento)';
+  } finally {
+    buttons.forEach((b) => { b.disabled = state.photos.length === 0; });
+    pressed.textContent = 'Guardar proyecto';
+  }
+}
+
+// Guarda lo que hay en pantalla antes de cambiar de proyecto. false = falló: no se cambia nada.
+async function flushCurrent() {
+  if (!state.photos.length || !reachedAdjust) return true;
+  try { await saveProject(state); return true; } catch (e) { notify(storageErrorMessage(e), 'error'); return false; }
+}
+function dropCurrent() {
+  forgetSamples(state.photos.map((p) => p.id));
+  releasePhotos(state.photos);
+  blobCache = new Map();
+  paletteKey = '';
+}
+function revokeThumbs() { thumbUrls.forEach((u) => URL.revokeObjectURL(u)); thumbUrls = []; }
+
+function leaveProjects() {
+  inProjects = false;
+  revokeThumbs();
+  renderChrome();
+  renderStep();
+  stage.scrollTop = 0;
+}
+async function showProjects() {
+  if (inProjects) return;
+  inProjects = true;
+  renderChrome();
+  await renderProjects();
+}
+
+async function renderProjects() {
+  revokeThumbs();
+  stage.innerHTML = '';
+  stage.scrollTop = 0;
+  const fresh = el('button', { type: 'button', class: 'btn btn-primary proj-new', id: 'proj-new' }, `${icon('plus')}<span>Nuevo collage</span>`);
+  fresh.addEventListener('click', newCollage);
+  stage.append(fresh);
+  let list;
+  try { list = await store.list(); } catch (e) {
+    stage.append(el('div', { class: 'error', role: 'alert' }, storageErrorMessage(e)));
+    return;
+  }
+  if (!inProjects) return;
+  if (!list.length) {
+    stage.append(el('p', { class: 'lead proj-empty' }, 'Aún no has guardado ningún collage. Los que guardes se quedan en este móvil y puedes abrirlos para cambiar el estilo, el filtro o el texto.'));
+    return;
+  }
+  const ul = el('ul', { class: 'projs' });
+  list.forEach((r) => ul.append(projectItem(r)));
+  stage.append(ul);
+}
+
+function projectItem(r) {
+  const li = el('li', { class: 'proj', 'data-id': r.id });
+  const img = el('img', { class: 'proj-thumb', alt: `Miniatura de ${r.name}`, width: 72, height: 72 });
+  if (r.thumb) { const u = URL.createObjectURL(r.thumb); thumbUrls.push(u); img.src = u; }
+  const info = el('div', { class: 'proj-info' });
+  const nm = el('b'); nm.textContent = r.name;
+  const meta = el('span', {}, `${r.photoCount} ${r.photoCount === 1 ? 'foto' : 'fotos'}${r.mode === 'carrusel' ? ' · carrusel' : ''} · ${dateLabel(r.updatedAt)}`);
+  info.append(nm, meta);
+  const actions = el('div', { class: 'proj-actions' });
+  const idle = () => {
+    actions.innerHTML = '';
+    const open = el('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'open' }, 'Abrir');
+    const dup = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'duplicate' }, 'Duplicar');
+    const del = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'delete' }, 'Borrar');
+    open.addEventListener('click', () => openProject(r.id, actions));
+    dup.addEventListener('click', async () => {
+      actions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try { await store.duplicate(r.id, `${r.name} (copia)`); await renderProjects(); } catch (e) { notify(storageErrorMessage(e), 'error'); idle(); }
+    });
+    del.addEventListener('click', confirmDelete);
+    actions.append(open, dup, del);
+  };
+  const confirmDelete = () => {
+    actions.innerHTML = '';
+    actions.append(el('p', { class: 'proj-ask', role: 'alert' }, '¿Borrar este collage y sus fotos guardadas? No se puede deshacer.'));
+    const no = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'cancel' }, 'Cancelar');
+    const yes = el('button', { type: 'button', class: 'btn btn-danger', 'data-action': 'confirm-delete' }, 'Borrar');
+    no.addEventListener('click', idle);
+    yes.addEventListener('click', async () => {
+      yes.disabled = true; no.disabled = true;
+      try {
+        await store.remove(r.id);
+        if (project.id === r.id) project = { id: null, name: '' };
+        await renderProjects();
+      } catch (e) { notify(storageErrorMessage(e), 'error'); idle(); }
+    });
+    actions.append(no, yes);
+  };
+  idle();
+  li.append(img, info, actions);
+  return li;
+}
+
+async function openProject(id, actions) {
+  actions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  const reenable = () => actions.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+  if (!(await flushCurrent())) { reenable(); return; }
+  const decoded = [];
+  try {
+    const rec = await store.get(id);
+    if (!rec) throw new Error('Ese collage ya no está guardado.');
+    const meta = new Map(((rec.data && Array.isArray(rec.data.photos)) ? rec.data.photos : []).filter((m) => m && m.id != null).map((m) => [m.id, m]));
+    for (const ph of rec.photos) {
+      const bitmap = await createImageBitmap(ph.blob);
+      const m = meta.get(ph.id) || {};
+      decoded.push({ id: ph.id, ...(typeof m.name === 'string' ? { name: m.name } : {}), bitmap, width: bitmap.width, height: bitmap.height });
+    }
+    const next = restoreState(rec.data, decoded);
+    dropCurrent();
+    blobCache = new Map(rec.photos.map((ph) => [ph.id, ph.blob]));
+    decoded.forEach((p) => { const n = /^p(\d+)$/.exec(p.id); if (n) nextId = Math.max(nextId, Number(n[1]) + 1); });
+    project = { id: rec.id, name: rec.name };
+    reachedAdjust = true;
+    state = next.photos.length ? next : { ...next, step: 1 };
+    leaveProjects();
+  } catch (e) {
+    releasePhotos(decoded);
+    notify(e && e.message && !/^No se pudo|^No hay/.test(e.message) ? 'No se pudo abrir ese collage. Prueba con otro o vuelve a guardarlo.' : storageErrorMessage(e), 'error');
+    reenable();
+  }
+}
+
+async function newCollage() {
+  if (!(await flushCurrent())) return;
+  dropCurrent();
+  state = createState(BUILTIN_STYLES);
+  project = { id: null, name: '' };
+  reachedAdjust = false;
+  loadError = '';
+  leaveProjects();
+}
+
+$('#btn-projects').addEventListener('click', () => (inProjects ? leaveProjects() : showProjects()));
+window.addEventListener('pagehide', (e) => { if (!e.persisted) releasePhotos(state.photos); });
 
 /* ---------- Arranque ---------- */
 renderChrome();

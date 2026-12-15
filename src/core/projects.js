@@ -181,11 +181,14 @@ export function createProjectStore(idb) {
         tx.onabort = () => reject(toStoreError(tx.error));
         tx.onerror = () => reject(toStoreError(tx.error));
         const stores = { projects: tx.objectStore('projects'), blobs: tx.objectStore('blobs') };
-        work(stores, (v) => { value = v; }, (e) => reject(toStoreError(e)));
+        const fail = (e) => { try { tx.abort(); } catch { /* ya terminada */ } reject(toStoreError(e)); };
+        work(stores, (v) => { value = v; }, fail);
       } catch (e) { reject(toStoreError(e)); }
     });
   }
   const onFail = (req, fail) => { req.onerror = () => fail(req.error); };
+// Un onsuccess que lanza (p. ej. un put síncrono con error) aborta la transacción en vez de pasar inadvertido.
+const safe = (fn, fail) => (...a) => { try { fn(...a); } catch (e) { fail(e); } };
 
   const summary = (r) => ({
     id: r.id, name: r.name, updatedAt: r.updatedAt, thumb: r.thumb || null,
@@ -205,7 +208,7 @@ export function createProjectStore(idb) {
       return run('readonly', ({ projects, blobs }, set, fail) => {
         const req = projects.get(id);
         onFail(req, fail);
-        req.onsuccess = () => {
+        req.onsuccess = safe(() => {
           const r = req.result;
           if (!r) { set(null); return; }
           const photos = [];
@@ -221,7 +224,7 @@ export function createProjectStore(idb) {
               if (--left === 0) done();
             };
           });
-        };
+        }, fail);
       });
     },
     async put(project) {
@@ -235,12 +238,12 @@ export function createProjectStore(idb) {
       await run('readwrite', ({ projects, blobs }, set, fail) => {
         const old = projects.get(id);
         onFail(old, fail);
-        old.onsuccess = () => {
+        old.onsuccess = safe(() => {
           const keep = new Set(photoKeys.map((k) => k.key));
           ((old.result && old.result.photoKeys) || []).forEach((k) => { if (!keep.has(k.key)) blobs.delete(k.key); });
           (p.photos || []).forEach((x, i) => onFail(blobs.put({ key: photoKeys[i].key, blob: x.blob }), fail));
           onFail(projects.put(record), fail);
-        };
+        }, fail);
       });
       return { id, updatedAt: record.updatedAt };
     },
@@ -248,10 +251,10 @@ export function createProjectStore(idb) {
       await run('readwrite', ({ projects, blobs }, set, fail) => {
         const r = projects.get(id);
         onFail(r, fail);
-        r.onsuccess = () => {
+        r.onsuccess = safe(() => {
           ((r.result && r.result.photoKeys) || []).forEach((k) => blobs.delete(k.key));
           projects.delete(id);
-        };
+        }, fail);
       });
     },
     async duplicate(id, name) {
