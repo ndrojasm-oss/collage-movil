@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1E1F22">
+  <title>Collage</title>
+  <link rel="preload" href="fonts/fraunces-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="src/ui/theme.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="top">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Collage</span>
+      </div>
+      <div class="step-title">
+        <span class="step-count" id="step-count">Paso 1 de 4</span>
+        <h1 id="step-name">Fotos</h1>
+      </div>
+    </header>
+
+    <main class="stage" id="stage" tabindex="-1"></main>
+
+    <nav class="dock" aria-label="Pasos">
+      <div class="dock-actions">
+        <button class="btn btn-ghost" id="btn-back" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          <span>Atrás</span>
+        </button>
+        <button class="btn btn-primary" id="btn-next" type="button">
+          <span id="btn-next-label">Continuar</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+      <ol class="tabs" id="tabs"></ol>
+    </nav>
+  </div>
+  <script type="module" src="src/ui/app.js"></script>
+</body>
+</html>
