@@ -2,6 +2,12 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { loadPhoto } from '../core/photos.js';
 import { renderCollage } from './render.js';
+import { computeCells } from '../core/style.js';
+import { fitCover } from '../core/fit.js';
+import {
+  LONG_PRESS_MS, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
+  panDeltaForDrag, clientToCanvas, exceedsTolerance,
+} from './gestures.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
@@ -91,7 +97,149 @@ function schedulePreview() {
   frame = requestAnimationFrame(() => {
     frame = 0;
     const c = $('#preview');
-    if (c) paint(c, styleById(state.styleId), state.photos, { preview: true });
+    if (c) {
+      paint(c, styleById(state.styleId), state.photos, { preview: true });
+      if (dragOverlay) drawDragOverlay(c);
+    }
+  });
+}
+
+/* ---------- Gestos del paso 3 ---------- */
+let dragOverlay = null; // { from, to, x, y } en píxeles de lienzo mientras se arrastra para intercambiar
+let gestureTimer = 0;
+
+function previewCells(canvas) {
+  const k = canvas.width / REF_WIDTH;
+  return computeCells(styleById(state.styleId), canvas.width, canvas.height, { gap: state.gap * k });
+}
+function drawDragOverlay(canvas) {
+  const ctx = canvas.getContext('2d');
+  const cells = previewCells(canvas);
+  const { from, to, x, y } = dragOverlay;
+  const lw = Math.max(2, canvas.width / 140);
+  const r = Math.max(0, state.radius * (canvas.width / REF_WIDTH));
+  const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
+  ctx.save();
+  if (cells[from]) { path(cells[from]); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); }
+  if (to >= 0 && to !== from && cells[to]) {
+    path(cells[to]);
+    ctx.fillStyle = 'rgba(200,100,60,0.32)'; ctx.fill();
+    ctx.lineWidth = lw * 1.5; ctx.strokeStyle = '#E08A62'; ctx.stroke();
+  }
+  const photo = state.photos[from];
+  if (photo && photo.bitmap) {
+    const w = canvas.width * 0.26, h = w * 1.2;
+    const gx = x - w / 2, gy = y - h / 2;
+    ctx.globalAlpha = 0.92;
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = lw * 5; ctx.shadowOffsetY = lw * 2;
+    ctx.beginPath(); ctx.roundRect(gx, gy, w, h, r); ctx.fillStyle = '#EFEBE4'; ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(gx + lw, gy + lw, w - 2 * lw, h - 2 * lw, Math.max(0, r - lw)); ctx.clip();
+    const sr = fitCover(photo.width, photo.height, { w, h }, photo.view);
+    ctx.drawImage(photo.bitmap, sr.sx, sr.sy, sr.sw, sr.sh, gx + lw, gy + lw, w - 2 * lw, h - 2 * lw);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function attachGestures(canvas) {
+  canvas.style.touchAction = 'none';
+  const pointers = new Map(); // id -> { x, y, cx, cy } (lienzo y cliente)
+  let g = { mode: 'idle', cell: -1 };
+  const pos = (e) => ({ ...clientToCanvas(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY), cx: e.clientX, cy: e.clientY });
+  const reset = () => {
+    clearTimeout(gestureTimer); gestureTimer = 0;
+    const wasDrag = g.mode === 'drag';
+    g = { mode: 'idle', cell: -1 };
+    pointers.clear();
+    if (wasDrag || dragOverlay) { dragOverlay = null; schedulePreview(); }
+  };
+  const two = () => [...pointers.values()].slice(0, 2);
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const setView = (view) => { state = { ...state, photos: setPhotoView(state.photos, g.cell, view) }; schedulePreview(); };
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const p = pos(e);
+    if (pointers.size === 0) {
+      const idx = hitCell(previewCells(canvas), p.x, p.y);
+      if (idx < 0 || idx >= state.photos.length) return; // celda vacía o fuera: nada que mover
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, p);
+      g = { mode: 'pending', cell: idx, startCx: p.cx, startCy: p.cy, last: p };
+      gestureTimer = setTimeout(() => {
+        gestureTimer = 0;
+        if (g.mode !== 'pending' || !canvas.isConnected) return;
+        g.mode = 'drag';
+        dragOverlay = { from: g.cell, to: g.cell, x: g.last.x, y: g.last.y };
+        if (navigator.vibrate) navigator.vibrate(12);
+        schedulePreview();
+      }, LONG_PRESS_MS);
+    } else if (pointers.size === 1 && (g.mode === 'pending' || g.mode === 'pan')) {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, p);
+      clearTimeout(gestureTimer); gestureTimer = 0;
+      const [a, b] = two();
+      g.mode = 'pinch'; g.lastDist = dist(a, b); g.lastMid = mid(a, b);
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const p = pos(e);
+    pointers.set(e.pointerId, p);
+    const cells = previewCells(canvas);
+    const photo = state.photos[g.cell];
+    if (g.mode === 'pending') {
+      g.last = p;
+      if (exceedsTolerance(g.startCx, g.startCy, p.cx, p.cy)) {
+        clearTimeout(gestureTimer); gestureTimer = 0;
+        g.mode = 'pan';
+      }
+      return;
+    }
+    if (g.mode === 'drag') {
+      g.last = p;
+      dragOverlay = { from: g.cell, to: hitCell(cells, p.x, p.y), x: p.x, y: p.y };
+      schedulePreview();
+    } else if (g.mode === 'pan' && photo && cells[g.cell]) {
+      const d = panDeltaForDrag(photo.width, photo.height, cells[g.cell], photo.view, p.x - g.last.x, p.y - g.last.y);
+      g.last = p;
+      setView(applyPinch(photo.view, 1, d));
+    } else if (g.mode === 'pinch' && photo && cells[g.cell]) {
+      const [a, b] = two();
+      const m = mid(a, b), dd = dist(a, b), cell = cells[g.cell];
+      const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
+      const anchor = { x: (m.x - cell.x) / cell.w, y: (m.y - cell.y) / cell.h };
+      const zoomed = zoomAround(photo.width, photo.height, cell, photo.view, ratio, anchor);
+      const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, m.x - g.lastMid.x, m.y - g.lastMid.y);
+      g.lastDist = dd; g.lastMid = m;
+      setView(applyPinch(zoomed, 1, d));
+    }
+  });
+  const finish = (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (g.mode === 'drag') {
+      const to = dragOverlay ? dragOverlay.to : -1;
+      const from = g.cell;
+      if (to >= 0 && to !== from) {
+        const photos = to < state.photos.length ? swapPhotos(state.photos, from, to) : movePhoto(state.photos, from, to);
+        state = { ...state, photos };
+      }
+      reset();
+    } else if (g.mode === 'pinch' && pointers.size === 1) {
+      g.mode = 'pan'; g.last = [...pointers.values()][0];
+    } else if (pointers.size === 0) {
+      reset();
+    }
+  };
+  canvas.addEventListener('pointerup', finish);
+  canvas.addEventListener('pointercancel', reset);
+  canvas.addEventListener('lostpointercapture', (e) => {
+    if (pointers.has(e.pointerId)) reset(); // se perdió sin pointerup: abandonar sin intercambiar
   });
 }
 
@@ -129,6 +277,7 @@ $('#tabs').addEventListener('click', (e) => {
 });
 
 function renderStep() {
+  clearTimeout(gestureTimer); gestureTimer = 0; dragOverlay = null;
   stage.innerHTML = '';
   [stepFotos, stepEstilo, stepAjustes, stepExportar][state.step - 1]();
 }
@@ -287,6 +436,7 @@ function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
   sizeCanvas(c, 340, Math.round(window.innerHeight * 0.36), state.format);
+  attachGestures(c);
   wrap.append(c);
   stage.append(wrap);
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
