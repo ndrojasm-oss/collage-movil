@@ -57,9 +57,10 @@ export function renderCollage(ctx, style, photos, opts = {}) {
       const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
-    frames.forEach((d) => drawFrame(ctx, d, cell));
+    const filled = !!(photo && photo.bitmap);
+    if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
     roundedPath(ctx, cell, radius);
-    if (photo && photo.bitmap) {
+    if (filled) {
       ctx.clip();
       ctx.filter = FILTERS[opts.filter] || 'none';
       const s = fitCover(photo.width, photo.height, cell, photo.view);

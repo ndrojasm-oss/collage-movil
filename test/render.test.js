@@ -133,3 +133,20 @@ test('renderiza los 12 estilos con fotos de menos y de mas', () => {
     }
   }
 });
+
+test('celda vacia sin preview no dibuja marco (export solo fondo)', () => {
+  const st = S('polaroid');
+  const ctx = fakeCtx(); renderCollage(ctx, st, [], base);
+  assert.equal(names(ctx).filter((n) => n === 'fillRect').length, 1);
+  assert.equal(ctx.shadowBlur, undefined);
+});
+
+test('con preview el marco de una celda vacia se dibuja', () => {
+  const ctx = fakeCtx(); renderCollage(ctx, S('polaroid'), [], { ...base, preview: true });
+  assert.ok(names(ctx).filter((n) => n === 'fillRect').length > 1);
+});
+
+test('celda con foto dibuja su marco', () => {
+  const ctx = fakeCtx(); renderCollage(ctx, S('polaroid'), [photo()], base);
+  assert.equal(names(ctx).filter((n) => n === 'fillRect').length, 2);
+});
