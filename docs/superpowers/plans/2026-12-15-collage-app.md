@@ -288,3 +288,22 @@ Guardar el collage en el móvil para reabrirlo y cambiar el estilo, el filtro o 
 - [ ] **Step 3:** Implementar sobre IndexedDB (sin servidor, sin red). Guardado automático al salir del paso Ajustes y botón "Guardar proyecto" en Exportar; cerrar los bitmaps al cambiar de proyecto.
 - [ ] **Step 4:** `npm test` → PASA. Verificación a 412x915: crear, guardar, recargar la página y reabrir con las mismas fotos y vistas.
 - [ ] **Step 5:** Commit.
+
+### Task 17: Corte inteligente, opcional (añadida a petición del usuario; después de la Tarea 16)
+
+Una acción llamada **"Corte inteligente"** en el paso Ajustes (botón, **no activada por defecto**; el usuario la pulsa y puede deshacerla). Encuadra cada foto para no cortar cabezas ni dejar a alguien a medias: centra la vista de cada celda en las personas. Todo ocurre en el móvil; ninguna foto sale de él ni se descarga ningún modelo.
+
+**Files:**
+- Create: `src/core/smartcrop.js`, `src/ui/faces.js`
+- Modify: `src/ui/steps.js` (acción `applySmartCrop` y deshacer), `src/ui/app.js` y `src/ui/theme.css` (botón "Corte inteligente" y "Deshacer")
+- Test: `test/smartcrop.test.js`, `test/state.test.js`
+
+**Interfaces:**
+- Consumes: `fitCover(imgW, imgH, cell, view)`, `Photo.view {zoom, panX, panY}`.
+- Produces: `focusToView(focus: {x,y,w,h} | null, imgW, imgH, cell): {zoom, panX, panY}` (puro: la vista que deja el foco dentro de la celda con margen, sin zoom mayor que 4; `null` devuelve la vista centrada actual); `detectFocus(bitmap): Promise<{x,y,w,h}|null>` en `faces.js` (usa `FaceDetector` del navegador si existe; si no, un recorte por saliencia local sobre una miniatura de 64 px; nunca falla y nunca usa red).
+
+- [ ] **Step 1: Tests.** `focusToView mantiene el rostro completo dentro de la celda`, `focusToView con foco nulo deja la vista centrada`, `focusToView no pasa de zoom 4 ni deja pan fuera de -1..1`, `una foto de rostro cerca del borde se desplaza hacia el rostro`, `applySmartCrop cambia solo las vistas y se puede deshacer`, `detectFocus sin FaceDetector devuelve un foco por saliencia o null sin lanzar error`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar. El deshacer guarda las vistas previas en el estado.
+- [ ] **Step 4:** `npm test` → PASA. Verificación a 412x915 con una foto cuyo sujeto esté en una esquina.
+- [ ] **Step 5:** Commit.
