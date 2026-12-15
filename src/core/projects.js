@@ -117,6 +117,38 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
   return state;
 }
 
+/* ---------- Decisiones de flujo (puras, para probarlas sin DOM) ---------- */
+/** Se guarda antes de cambiar de proyecto cualquier estado con al menos una foto. */
+export function hasWorkToSave(state) {
+  return !!state && Array.isArray(state.photos) && state.photos.length > 0;
+}
+/** Tras borrar `deletedId`: si era el proyecto abierto, hay que reiniciar el trabajo en pantalla. */
+export function projectAfterDelete(project, deletedId) {
+  if (project && project.id != null && project.id === deletedId) {
+    return { project: { id: null, name: '' }, resetWorking: true };
+  }
+  return { project, resetWorking: false };
+}
+/**
+ * Decodifica las fotos guardadas con `decode(blob)`. Una foto rota se salta y se cuenta;
+ * si fallan todas, error en español. Los bitmaps ya abiertos se cierran si todo falla.
+ */
+export async function decodeProjectPhotos(stored, metaById, decode) {
+  const photos = [];
+  let failed = 0;
+  for (const ph of stored || []) {
+    try {
+      const bitmap = await decode(ph.blob);
+      const m = (metaById && metaById.get(ph.id)) || {};
+      photos.push({ id: ph.id, ...(typeof m.name === 'string' ? { name: m.name } : {}), bitmap, width: bitmap.width, height: bitmap.height });
+    } catch { failed++; }
+  }
+  if (failed > 0 && photos.length === 0) {
+    throw new ProjectStoreError('No se pudieron abrir las fotos de este collage. Puede que estén dañadas.', 'fotos');
+  }
+  return { photos, failed };
+}
+
 /* ---------- Almacén ---------- */
 const DB_NAME = 'collage-proyectos';
 const DB_VERSION = 1;
@@ -151,9 +183,12 @@ export function newProjectId() {
  */
 export function createProjectStore(idb) {
   let opening = null;
+  let gen = 0;
+  const reset = (g) => { if (g === gen) opening = null; };
   const open = () => {
     if (!idb) return Promise.reject(new ProjectStoreError(MSG_NONE, 'no-disponible'));
     if (!opening) {
+      const g = ++gen;
       opening = new Promise((resolve, reject) => {
         let req;
         try { req = idb.open(DB_NAME, DB_VERSION); } catch (e) { reject(toStoreError(e)); return; }
@@ -162,21 +197,33 @@ export function createProjectStore(idb) {
           if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
           if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'key' });
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onsuccess = () => {
+          const db = req.result;
+          // Otra pestaña actualiza el esquema, o el navegador cierra la conexión: soltarla y reabrir luego.
+          db.onversionchange = () => { try { db.close(); } catch { /* ya cerrada */ } reset(g); };
+          db.onclose = () => reset(g);
+          resolve(db);
+        };
         req.onerror = () => reject(toStoreError(req.error));
-      }).catch((e) => { opening = null; throw e; });
+        req.onblocked = () => reject(new ProjectStoreError('Otras pestañas de la app impiden abrir los proyectos. Ciérralas y vuelve a intentarlo.', 'bloqueado'));
+      }).catch((e) => { reset(g); throw e; });
     }
     return opening;
   };
 
   // Ejecuta `work(stores, done)` en una transacción y resuelve con done(value) al completarse.
-  async function run(mode, work) {
+  async function run(mode, work, retry = true) {
     const db = await open();
+    let tx;
+    try {
+      tx = db.transaction(['projects', 'blobs'], mode);
+    } catch (e) {
+      if (retry && e && e.name === 'InvalidStateError') { opening = null; return run(mode, work, false); }
+      throw toStoreError(e);
+    }
     return new Promise((resolve, reject) => {
-      let tx;
       let value;
       try {
-        tx = db.transaction(['projects', 'blobs'], mode);
         tx.oncomplete = () => resolve(value);
         tx.onabort = () => reject(toStoreError(tx.error));
         tx.onerror = () => reject(toStoreError(tx.error));

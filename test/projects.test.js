@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROJECT_VERSION, serializeState, restoreState, createProjectStore, storageErrorMessage,
+  ProjectStoreError, projectAfterDelete, hasWorkToSave, decodeProjectPhotos,
 } from '../src/core/projects.js';
 import { createState, setStyle, setFilter, setText, setCaption, setMode, setSlides } from '../src/ui/steps.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
@@ -11,14 +12,16 @@ import { CAROUSEL_STYLES } from '../src/styles/carousel.js';
 // failOnPut simula el error de cuota al escribir.
 function fakeIdb({ failOnPut = null } = {}) {
   const dbs = new Map();
+  let opens = 0;
   const later = (fn) => setTimeout(fn, 0);
-  function makeDb(name) {
-    const stores = new Map();
+  function makeDb(name, stores = new Map()) {
     const db = {
+      closed: false, invalidOnce: false, onversionchange: null, onclose: null,
       objectStoreNames: { contains: (n) => stores.has(n) },
       createObjectStore(n, opts) { stores.set(n, { keyPath: opts.keyPath, rows: new Map() }); },
-      close() {},
+      close() { db.closed = true; },
       transaction(names) {
+        if (db.invalidOnce) { db.invalidOnce = false; const e = new Error('cerrando'); e.name = 'InvalidStateError'; throw e; }
         const list = [].concat(names);
         const tx = { error: null, oncomplete: null, onerror: null, onabort: null };
         let pending = 0;
@@ -65,12 +68,16 @@ function fakeIdb({ failOnPut = null } = {}) {
     return { db, stores };
   }
   return {
+    get opens() { return opens; },
+    db: () => dbs.get('collage-proyectos').db,
     open(name, version) {
       const req = { result: null, error: null, onsuccess: null, onupgradeneeded: null, onerror: null };
       later(() => {
         let entry = dbs.get(name);
         const fresh = !entry;
         if (fresh) { entry = makeDb(name); dbs.set(name, entry); }
+        else if (entry.db.closed) { entry = makeDb(name, entry.stores); dbs.set(name, entry); }
+        opens++;
         req.result = entry.db;
         if (fresh && req.onupgradeneeded) req.onupgradeneeded({ target: req });
         req.onsuccess && req.onsuccess({ target: req });
@@ -233,4 +240,77 @@ test('un error de cuota de almacenamiento devuelve un mensaje en español sin pe
   // sin IndexedDB disponible
   const none = createProjectStore(null);
   await assert.rejects(none.list(), /no está disponible/i);
+});
+
+test('al borrar el proyecto abierto se reinicia el trabajo en pantalla; si es otro, no', () => {
+  const open = { id: 'a', name: 'Verano' };
+  const same = projectAfterDelete(open, 'a');
+  assert.deepEqual(same, { project: { id: null, name: '' }, resetWorking: true });
+  const other = projectAfterDelete(open, 'b');
+  assert.deepEqual(other, { project: open, resetWorking: false });
+  assert.equal(projectAfterDelete({ id: null, name: '' }, 'a').resetWorking, false);
+});
+
+test('hasWorkToSave: cualquier estado con al menos una foto se guarda antes de cambiar de proyecto', () => {
+  assert.equal(hasWorkToSave(createState(BUILTIN_STYLES)), false);
+  assert.equal(hasWorkToSave({ ...createState(BUILTIN_STYLES), photos: [ph('a')] }), true);
+  assert.equal(hasWorkToSave(null), false);
+});
+
+test('decodeProjectPhotos salta las fotos que no se pueden abrir y cuenta los fallos', async () => {
+  const stored = [{ id: 'a', blob: 1 }, { id: 'b', blob: 2 }, { id: 'c', blob: 3 }];
+  const meta = new Map([['a', { id: 'a', name: 'a.jpg' }]]);
+  const decode = async (blob) => {
+    if (blob === 2) throw new Error('rota');
+    return { width: 10, height: 20, close() {} };
+  };
+  const r = await decodeProjectPhotos(stored, meta, decode);
+  assert.deepEqual(r.photos.map((p) => p.id), ['a', 'c']);
+  assert.equal(r.photos[0].name, 'a.jpg');
+  assert.equal(r.photos[0].width, 10);
+  assert.equal(r.failed, 1);
+  // todas fallan: error en español y nada queda abierto
+  const closed = [];
+  const decode2 = async (blob) => { if (blob === 3) throw new Error('x'); return { width: 1, height: 1, close() { closed.push(blob); } }; };
+  await assert.rejects(decodeProjectPhotos([{ id: 'z', blob: 3 }], new Map(), decode2), (e) => e instanceof ProjectStoreError && /fotos/.test(e.message));
+  // sin fotos guardadas no es error
+  assert.deepEqual(await decodeProjectPhotos([], new Map(), decode), { photos: [], failed: 0 });
+});
+
+test('el almacén se reconecta tras versionchange, cierre o InvalidStateError', async () => {
+  const idb = fakeIdb();
+  const store = createProjectStore(idb);
+  await store.put(project('a', 1));
+  assert.equal(idb.opens, 1);
+  // otra pestaña pide actualizar: se cierra y se reabre en la siguiente llamada
+  const db1 = idb.db();
+  db1.onversionchange();
+  assert.equal(db1.closed, true);
+  assert.equal((await store.get('a')).name, 'Collage a');
+  assert.equal(idb.opens, 2);
+  // cierre inesperado del navegador
+  idb.db().onclose();
+  idb.db().closed = true;
+  assert.equal((await store.list()).length, 1);
+  assert.equal(idb.opens, 3);
+  // transaction lanza InvalidStateError (conexión cerrándose): reabre y reintenta una vez
+  idb.db().invalidOnce = true;
+  assert.equal((await store.list()).length, 1);
+  assert.equal(idb.opens, 4);
+});
+
+test('open bloqueado da un mensaje en español y permite reintentar', async () => {
+  let n = 0;
+  const idb = {
+    open() {
+      n++;
+      const req = { onsuccess: null, onerror: null, onblocked: null, onupgradeneeded: null };
+      setTimeout(() => req.onblocked && req.onblocked({}), 0);
+      return req;
+    },
+  };
+  const store = createProjectStore(idb);
+  await assert.rejects(store.list(), (e) => e instanceof ProjectStoreError && /pestañas/.test(e.message));
+  await assert.rejects(store.list(), ProjectStoreError);
+  assert.equal(n, 2);
 });

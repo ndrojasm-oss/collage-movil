@@ -4,6 +4,7 @@ import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, MAX_PHOTO_SIDE, THUMB_SIDE,
+  ProjectStoreError, hasWorkToSave, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
@@ -299,7 +300,6 @@ function attachGestures(canvas) {
 /* ---------- Navegación ---------- */
 function go(next) {
   const leavingAdjust = state.step === 3 && next.step !== 3 && next.photos.length > 0;
-  if (next.step === 3 && next.photos.length > 0) reachedAdjust = true;
   state = next;
   renderChrome();
   renderStep();
@@ -724,7 +724,6 @@ async function runExport(action, buttons, pressed, status) {
 /* ---------- Proyectos guardados ---------- */
 const store = createProjectStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
 let project = { id: null, name: '' }; // proyecto abierto (null = aún sin guardar)
-let reachedAdjust = false;            // ya se llegó a Ajustes: vale la pena guardar al cambiar de proyecto
 let blobCache = new Map();            // id de foto -> JPEG ya codificado (evita recodificar al guardar de nuevo)
 let saveChain = Promise.resolve();    // los guardados se hacen de uno en uno
 let inProjects = false;
@@ -732,7 +731,7 @@ let thumbUrls = [];
 let toastTimer = 0;
 
 const toBlob = (canvas, type, quality) => new Promise((resolve, reject) => {
-  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('No se pudo preparar la imagen para guardarla.'))), type, quality);
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new ProjectStoreError('No se pudo preparar la imagen para guardarla.', 'imagen'))), type, quality);
 });
 const dateLabel = (ms) => new Date(ms).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -759,11 +758,16 @@ async function photoBlob(photo) {
   blobCache.set(photo.id, blob);
   return blob;
 }
-function thumbBlob() {
-  const { width, height } = formatSize(canvasFormat(), THUMB_SIDE);
+// Pinta desde `snap` (lo que se guarda), no desde el estado vivo: se cambia el global solo durante el dibujo síncrono.
+function thumbBlob(snap) {
+  const live = state;
+  state = snap;
   const c = document.createElement('canvas');
-  c.width = width; c.height = height;
-  paint(c, styleById(state.styleId), state.photos, { preview: false });
+  try {
+    const { width, height } = formatSize(canvasFormat(), THUMB_SIDE);
+    c.width = width; c.height = height;
+    paint(c, styleById(snap.styleId), snap.photos, { preview: false });
+  } finally { state = live; }
   return toBlob(c, 'image/png').finally(() => { c.width = 0; c.height = 0; });
 }
 
@@ -773,7 +777,7 @@ function saveProject(snap) {
     const id = project.id || newProjectId();
     const photos = [];
     for (const p of snap.photos) photos.push({ id: p.id, blob: await photoBlob(p) });
-    const thumb = await thumbBlob();
+    const thumb = await thumbBlob(snap);
     const name = (snap.text.title || '').trim() || project.name || `Collage ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
     await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos });
     project = { id, name };
@@ -791,7 +795,6 @@ async function saveProjectFromButton(buttons, pressed, status) {
   status.textContent = '';
   try {
     await saveProject(state);
-    reachedAdjust = true;
     status.textContent = 'Proyecto guardado. Lo encuentras en Mis collages.';
   } catch (e) {
     status.textContent = storageErrorMessage(e);
@@ -804,7 +807,7 @@ async function saveProjectFromButton(buttons, pressed, status) {
 
 // Guarda lo que hay en pantalla antes de cambiar de proyecto. false = falló: no se cambia nada.
 async function flushCurrent() {
-  if (!state.photos.length || !reachedAdjust) return true;
+  if (!hasWorkToSave(state)) return true;
   try { await saveProject(state); return true; } catch (e) { notify(storageErrorMessage(e), 'error'); return false; }
 }
 function dropCurrent() {
@@ -883,7 +886,10 @@ function projectItem(r) {
       yes.disabled = true; no.disabled = true;
       try {
         await store.remove(r.id);
-        if (project.id === r.id) project = { id: null, name: '' };
+        const after = projectAfterDelete(project, r.id);
+        project = after.project;
+        // Era el proyecto abierto: se borra también lo que hay en pantalla para que nada lo reviva.
+        if (after.resetWorking) { dropCurrent(); state = createState(BUILTIN_STYLES); loadError = ''; }
         await renderProjects();
       } catch (e) { notify(storageErrorMessage(e), 'error'); idle(); }
     });
@@ -898,27 +904,24 @@ async function openProject(id, actions) {
   actions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
   const reenable = () => actions.querySelectorAll('button').forEach((b) => { b.disabled = false; });
   if (!(await flushCurrent())) { reenable(); return; }
-  const decoded = [];
+  let decoded = [];
   try {
     const rec = await store.get(id);
-    if (!rec) throw new Error('Ese collage ya no está guardado.');
+    if (!rec) throw new ProjectStoreError('Ese collage ya no está guardado.', 'no-existe');
     const meta = new Map(((rec.data && Array.isArray(rec.data.photos)) ? rec.data.photos : []).filter((m) => m && m.id != null).map((m) => [m.id, m]));
-    for (const ph of rec.photos) {
-      const bitmap = await createImageBitmap(ph.blob);
-      const m = meta.get(ph.id) || {};
-      decoded.push({ id: ph.id, ...(typeof m.name === 'string' ? { name: m.name } : {}), bitmap, width: bitmap.width, height: bitmap.height });
-    }
+    const res = await decodeProjectPhotos(rec.photos, meta, (blob) => createImageBitmap(blob));
+    decoded = res.photos;
     const next = restoreState(rec.data, decoded);
     dropCurrent();
     blobCache = new Map(rec.photos.map((ph) => [ph.id, ph.blob]));
     decoded.forEach((p) => { const n = /^p(\d+)$/.exec(p.id); if (n) nextId = Math.max(nextId, Number(n[1]) + 1); });
     project = { id: rec.id, name: rec.name };
-    reachedAdjust = true;
     state = next.photos.length ? next : { ...next, step: 1 };
     leaveProjects();
+    if (res.failed) notify(`No se pudo abrir ${res.failed === 1 ? '1 foto' : `${res.failed} fotos`} de este collage; el resto sí. Si lo guardas de nuevo, esas fotos se perderán.`, 'error');
   } catch (e) {
     releasePhotos(decoded);
-    notify(e && e.message && !/^No se pudo|^No hay/.test(e.message) ? 'No se pudo abrir ese collage. Prueba con otro o vuelve a guardarlo.' : storageErrorMessage(e), 'error');
+    notify(storageErrorMessage(e), 'error');
     reenable();
   }
 }
@@ -928,7 +931,6 @@ async function newCollage() {
   dropCurrent();
   state = createState(BUILTIN_STYLES);
   project = { id: null, name: '' };
-  reachedAdjust = false;
   loadError = '';
   leaveProjects();
 }
