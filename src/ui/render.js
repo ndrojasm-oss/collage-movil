@@ -3,14 +3,18 @@
 // Esquema de style.decor (array opcional; los packs no son de confianza, así que
 // lo desconocido o malformado se ignora sin error). Coordenadas relativas 0..1
 // del lienzo; "size" es fracción del ANCHO del lienzo.
-//   { type: 'text', slot: 'title'|'subtitle', x, y, size?, color?, font?: 'serif'|'sans' }
-//       Solo se dibuja si opts.text[slot] tiene texto.
+//   { type: 'text', slot: 'title'|'subtitle'|'caption', x, y, size?, color?, font?: 'serif'|'sans', align?: 'left'|'center'|'right' }
+//       Solo se dibuja si opts.text[slot] tiene texto. x es el punto de anclaje según align.
+//       La ranura 'caption' es el pie opcional (fecha y lugar): cada estilo define la suya con su
+//       propia fuente, tamaño, alineación, posición y color; solo se dibuja si opts.caption tiene
+//       texto. Un estilo sin ranura caption válida usa una por defecto discreta abajo a la izquierda.
+//       Con opts.palette el color del pie es el de texto sugerido, como en el resto de ranuras.
 //   { type: 'rule', x, y, w, color? }                     línea fina horizontal
 //   { type: 'perforations', side: 'left'|'right'|'both', color? }   estilo tira de película
 //   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
-// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, preview?, createCanvas? }
+// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas? }
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
 // dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
@@ -22,7 +26,7 @@
 import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
-import { decorList, drawFrame, drawDecor } from './decor.js';
+import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
 
 // Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
 function recolor(list, palette) {
@@ -67,7 +71,11 @@ function defaultCreateCanvas(w, h) {
 function drawLayer(ctx, style, photos, opts, part) {
   const { width: W, height: H } = opts;
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
-  const decor = recolor(decorList(style), opts.palette);
+  const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
+  const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
+  const list = decorList(style);
+  if (caption && !hasCaptionSlot(list)) list.push(defaultCaptionSlot(opts.background || style.background));
+  const decor = recolor(list, opts.palette);
   const frames = decor.filter((d) => d.type === 'frame');
   const content = part !== 'markers';
   const markers = part !== 'content' && !!opts.preview;
@@ -102,7 +110,7 @@ function drawLayer(ctx, style, photos, opts, part) {
     ctx.restore();
   });
 
-  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, opts.text));
+  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text));
   ctx.restore();
 }
 

@@ -25,17 +25,49 @@ export function drawFrame(ctx, d, cell) {
 }
 
 /** Decoración global posterior a las fotos: text, rule, perforations. */
+const SLOTS = ['title', 'subtitle', 'caption'];
+const ALIGNS = ['left', 'center', 'right'];
+
+/** ¿Tiene el estilo una ranura de pie utilizable? Si no, se usa la de por defecto. */
+export function hasCaptionSlot(list) {
+  return list.some((d) => d.type === 'text' && d.slot === 'caption' && isNum(d.x) && isNum(d.y));
+}
+
+/** Ranura de pie por defecto: discreta, abajo a la izquierda; el color se elige según el fondo. */
+export function defaultCaptionSlot(background) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(background));
+  const n = m ? parseInt(m[1], 16) : 0x1f1f1f;
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return { type: 'text', slot: 'caption', x: 0.05, y: 0.955, size: 0.02, font: 'sans', align: 'left',
+    color: lum > 0.5 ? '#5A5750' : '#C9C4B8' };
+}
+
+/** Decoración global posterior a las fotos: text, rule, perforations. */
 export function drawDecor(ctx, d, W, H, text) {
   if (d.type === 'text') {
-    const str = d.slot === 'title' || d.slot === 'subtitle' ? text && text[d.slot] : null;
+    const str = SLOTS.includes(d.slot) ? text && text[d.slot] : null;
     if (typeof str !== 'string' || !str || !isNum(d.x) || !isNum(d.y)) return;
     const size = isNum(d.size) && d.size > 0 && d.size < 1 ? d.size : 0.04;
+    const align = ALIGNS.includes(d.align) ? d.align : 'left';
+    const family = d.font === 'sans' ? FONT_BODY : FONT_TITLE;
+    const weight = d.slot === 'title' && d.font !== 'sans' ? '600 ' : '';
+    const x = d.x * W;
+    // El pie nunca se sale del lienzo: si es más ancho que el espacio, se encoge.
+    const room = (align === 'left' ? W - x : align === 'right' ? x : Math.min(x, W - x) * 2) - W * 0.02;
+    let px = Math.round(size * W);
     ctx.save();
     ctx.fillStyle = color(d.color, '#F2EFE8');
-    ctx.font = `${d.slot === 'title' && d.font !== 'sans' ? '600 ' : ''}${Math.round(size * W)}px ${d.font === 'sans' ? FONT_BODY : FONT_TITLE}`;
     ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    ctx.fillText(str, d.x * W, d.y * H);
+    ctx.textAlign = align;
+    ctx.font = `${weight}${px}px ${family}`;
+    if (d.slot === 'caption' && typeof ctx.measureText === 'function' && room > 0) {
+      const w = ctx.measureText(str).width;
+      if (Number.isFinite(w) && w > room) {
+        px = Math.max(6, Math.floor((px * room) / w));
+        ctx.font = `${weight}${px}px ${family}`;
+      }
+    }
+    ctx.fillText(str, x, d.y * H);
     ctx.restore();
   } else if (d.type === 'rule') {
     if (!isNum(d.x) || !isNum(d.y) || !isNum(d.w) || d.w <= 0) return;

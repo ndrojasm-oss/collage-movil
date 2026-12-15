@@ -42,6 +42,7 @@ export const BUILTIN_STYLES = [
   ], [
     { type: 'text', slot: 'title', x: 0.06, y: 0.08, size: 0.05, color: GRAFITO, font: 'serif' },
     { type: 'rule', x: 0.06, y: 0.115, w: 0.88, color: ACENTO },
+    { type: 'text', slot: 'caption', x: 0.94, y: 0.955, size: 0.022, color: GRAFITO, font: 'serif', align: 'right' },
   ]),
 
   style('tira-pelicula', 'Tira de película', ['9:16'], GRAFITO, [
@@ -89,6 +90,7 @@ export const BUILTIN_STYLES = [
   ], [
     { type: 'text', slot: 'title', x: 0.37, y: 0.76, size: 0.07, color: ACENTO, font: 'serif' },
     { type: 'text', slot: 'subtitle', x: 0.37, y: 0.84, size: 0.028, color: GRAFITO, font: 'sans' },
+    { type: 'text', slot: 'caption', x: 0.37, y: 0.91, size: 0.026, color: ACENTO, font: 'serif', align: 'left' },
   ]),
 
   style('libre', 'Collage libre', ALL, ARENA, [
