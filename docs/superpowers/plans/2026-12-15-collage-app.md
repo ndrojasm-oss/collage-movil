@@ -233,3 +233,58 @@ Un solo collage largo que se corta en 2, 3 o 4 láminas 4:5 del mismo tamaño; a
 - [ ] **Step 3:** Implementar las funciones; el collage se dibuja una sola vez en un lienzo panorámico y las láminas se recortan de él.
 - [ ] **Step 4:** `npm test` → PASA. Verificación visual a 412x915: la vista previa muestra la franja con las líneas de corte, y el desplazamiento entre láminas se ve continuo.
 - [ ] **Step 5:** Commit.
+
+### Task 14: Paleta automática (añadida a petición del usuario; después de la Tarea 13)
+
+La app mira los colores de las fotos y propone el fondo, el marco y el color del texto a juego. Es una opción que se activa en el paso Ajustes; las muestras de color manuales siguen disponibles.
+
+**Files:**
+- Create: `src/core/palette.js`
+- Modify: `src/ui/steps.js` (opción `autoPalette`), `src/ui/app.js` y `src/ui/theme.css` (interruptor y vista de la paleta propuesta)
+- Test: `test/palette.test.js`, `test/state.test.js`
+
+**Interfaces:**
+- Produces: `dominantColors(rgba: Uint8ClampedArray, k = 5): string[]` (hex ordenados por peso, determinista); `suggestPalette(colors: string[]): { background: string, frame: string, text: string }`; `contrastRatio(a: string, b: string): number`.
+
+- [ ] **Step 1: Tests.** `dominantColors devuelve los colores de una imagen de dos tonos en orden de peso`, `dominantColors ignora píxeles transparentes y no falla con imagen vacía`, `suggestPalette da texto con contraste >= 4.5 sobre el fondo`, `suggestPalette con colores muy saturados baja la saturación del fondo`, `contrastRatio(#000000, #ffffff) es 21`, `con autoPalette activo el fondo elegido a mano se ignora, y al desactivarlo vuelve el anterior`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar con k-means sobre una miniatura de cada foto (lado mayor 64 px, dibujada en un canvas temporal) y mezclar los colores de todas las fotos; no sale ningún dato del móvil.
+- [ ] **Step 4:** `npm test` → PASA. Verificación visual a 412x915 con fotos de tonos cálidos y fríos.
+- [ ] **Step 5:** Commit.
+
+### Task 15: Fecha y lugar como pie, opcional (añadida a petición del usuario; después de la Tarea 14)
+
+Un pie discreto con la fecha de las fotos y un lugar, **desactivado por defecto**. Útil sobre todo en postal de viaje y en el estilo editorial.
+
+**Files:**
+- Create: `src/core/exifdate.js`
+- Modify: `src/ui/steps.js` (opción `caption: { enabled, place }`), `src/ui/render.js` y `src/ui/decor.js` (ranura de texto `caption`), `src/ui/app.js` (interruptor, campo de lugar), `src/styles/builtin.js` (ranura `caption` en postal y editorial)
+- Test: `test/exifdate.test.js`, `test/render.test.js`
+
+**Interfaces:**
+- Produces: `readPhotoDate(file: Blob): Promise<Date | null>` (lee `DateTimeOriginal` del EXIF con un lector JPEG propio mínimo; si no hay, usa `file.lastModified`); `formatCaption(dates: Date[], place: string): string` (un día: `12 de agosto de 2026`; varios días del mismo mes: `del 12 al 15 de agosto de 2026`; varios meses: `agosto – septiembre de 2026`; añade ` · lugar` si hay lugar).
+
+- [ ] **Step 1: Tests.** `readPhotoDate lee DateTimeOriginal de un JPEG de prueba`, `readPhotoDate devuelve lastModified si no hay EXIF`, `formatCaption cubre un día, un mes y varios meses en español`, `formatCaption sin lugar no deja separadores`, `con el pie desactivado no se dibuja ninguna ranura caption`, `un lugar con caracteres raros no rompe el dibujo`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar. El lugar lo escribe el usuario a mano: la app no consulta ningún servicio de internet para nombrar lugares, y Chrome en Android puede quitar el GPS de las fotos elegidas; si algún día se añade una consulta en línea, será opcional y avisando antes.
+- [ ] **Step 4:** `npm test` → PASA. Verificación visual de postal y editorial con y sin pie.
+- [ ] **Step 5:** Commit.
+
+### Task 16: Guardar collages como proyectos (añadida a petición del usuario; después de la Tarea 15)
+
+Guardar el collage en el móvil para reabrirlo y cambiar el estilo, el filtro o el texto sin rehacerlo.
+
+**Files:**
+- Create: `src/core/projects.js`
+- Modify: `src/ui/app.js` y `src/ui/theme.css` (pantalla "Mis collages" con miniaturas, abrir, duplicar y borrar con confirmación)
+- Test: `test/projects.test.js`
+
+**Interfaces:**
+- Consumes: el estado de `steps.js`, `loadPhoto`.
+- Produces: `serializeState(state): ProjectData` (sin bitmaps: ids, vistas y ajustes); `restoreState(data, photos): State` (tolera estilos o filtros que ya no existen volviendo a valores por defecto); `createProjectStore(idb)` con `list()`, `get(id)`, `put(project)`, `remove(id)`; cada proyecto guarda las fotos como blobs JPEG reducidos a 2048 px de lado mayor y una miniatura PNG pequeña.
+
+- [ ] **Step 1: Tests.** `serializeState y restoreState conservan estilo, formato, ajustes, filtro, texto y vistas de cada foto`, `restoreState con un styleId desconocido usa el primer estilo del formato`, `restoreState ignora campos desconocidos y no falla con datos antiguos`, `el almacén guarda, lista ordenada por fecha, recupera y borra`, `un error de cuota de almacenamiento devuelve un mensaje en español sin perder el proyecto en pantalla`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar sobre IndexedDB (sin servidor, sin red). Guardado automático al salir del paso Ajustes y botón "Guardar proyecto" en Exportar; cerrar los bitmaps al cambiar de proyecto.
+- [ ] **Step 4:** `npm test` → PASA. Verificación a 412x915: crear, guardar, recargar la página y reabrir con las mismas fotos y vistas.
+- [ ] **Step 5:** Commit.
