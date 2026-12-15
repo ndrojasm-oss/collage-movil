@@ -223,3 +223,34 @@ test('autoPalette activo sin paleta calculada usa el fondo manual', async () => 
   const s = setAutoPalette(createState(BUILTIN_STYLES), true);
   assert.equal(effectiveBackground(s), null);
 });
+
+import { setCaption, captionText } from '../src/ui/steps.js';
+
+test('el pie está desactivado por defecto y no cambia la forma de las fotos', () => {
+  const s = createState(BUILTIN_STYLES);
+  assert.deepEqual(s.caption, { enabled: false, place: '' });
+  assert.equal(captionText(s), '');
+  const p = { id: 'a', width: 1, height: 1 };
+  assert.deepEqual(addPhotos(s, [p]).photos[0], p);
+});
+
+test('captionText usa las fechas de las fotos que caben y el lugar escrito', () => {
+  let s = createState(BUILTIN_STYLES);
+  s = setStyle(s, 'postal');
+  const d = (day) => new Date(2026, 7, day, 12);
+  s = addPhotos(s, [1, 2, 3, 4, 5].map((i) => ({ id: `p${i}`, width: 1, height: 1, date: d(i === 5 ? 28 : 10 + i) })));
+  assert.equal(captionText(s), '');
+  s = setCaption(s, { enabled: true });
+  assert.equal(captionText(s), 'del 11 al 14 de agosto de 2026'); // la quinta foto queda fuera
+  s = setCaption(s, { place: ' Lisboa ' });
+  assert.equal(captionText(s), 'del 11 al 14 de agosto de 2026 · Lisboa');
+  s = setCaption(s, { enabled: false });
+  assert.equal(captionText(s), '');
+});
+
+test('captionText con fotos sin fecha solo muestra el lugar y setCaption ignora valores raros', () => {
+  let s = setCaption(addPhotos(createState(BUILTIN_STYLES), [{ id: 'a', width: 1, height: 1 }]), { enabled: true, place: 'Sevilla' });
+  assert.equal(captionText(s), 'Sevilla');
+  s = setCaption(s, { enabled: 'sí', place: 42 });
+  assert.deepEqual(s.caption, { enabled: true, place: '' });
+});

@@ -3,6 +3,7 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
+import { formatCaption } from '../core/exifdate.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -29,6 +30,7 @@ export function createState(styles = BUILTIN_STYLES) {
     palette: null,      // { background, frame, text } calculada de las fotos
     filter: { id: 'ninguno', intensity: 1 },
     text: { title: '', subtitle: '' },
+    caption: { enabled: false, place: '' }, // pie con fecha y lugar (opcional)
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
 }
@@ -190,4 +192,24 @@ export function effectivePalette(state) {
 export function effectiveBackground(state) {
   const p = effectivePalette(state);
   return p ? p.background : state.background || null;
+}
+
+// Pie opcional con la fecha de las fotos y un lugar escrito a mano (desactivado por defecto).
+export function setCaption(state, patch) {
+  const cur = state.caption || { enabled: false, place: '' };
+  const p = patch || {};
+  return {
+    ...state,
+    caption: {
+      enabled: 'enabled' in p ? !!p.enabled : cur.enabled,
+      place: 'place' in p ? (typeof p.place === 'string' ? p.place.slice(0, 60) : '') : cur.place,
+    },
+  };
+}
+// Texto del pie ya formateado ('' si está desactivado). Solo cuentan las fotos que caben en el estilo.
+export function captionText(state, styles = ALL_STYLES) {
+  if (!state.caption || !state.caption.enabled) return '';
+  const style = styles.find((s) => s.id === state.styleId);
+  const used = style ? state.photos.slice(0, style.cells.length) : state.photos;
+  return formatCaption(used.map((p) => p.date), state.caption.place);
 }

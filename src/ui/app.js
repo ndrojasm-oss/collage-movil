@@ -2,6 +2,7 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto } from '../core/photos.js';
+import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
 import { samplePhoto, forgetSamples } from './sample.js';
@@ -21,7 +22,7 @@ import {
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
   formatSize, leftOutIndices, leftOutMessage, setFilter,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
-  setAutoPalette, setPalette, effectiveBackground, effectivePalette,
+  setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
 } from './steps.js';
 
 const STYLES = ALL_STYLES; // búsqueda por id; las listas de collage usan BUILTIN_STYLES
@@ -93,6 +94,7 @@ function drawOpts(canvas) {
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text,
+    caption: isCarousel() ? '' : captionText(state),
   };
 }
 function sizeCanvas(canvas, cssMaxW, cssMaxH, format) {
@@ -368,7 +370,8 @@ function stepFotos() {
     for (const f of files) {
       try {
         const p = await loadPhoto(f);
-        loaded.push({ id: `p${nextId++}`, name: f.name, ...p });
+        const date = await readPhotoDate(f).catch(() => null);
+        loaded.push({ id: `p${nextId++}`, name: f.name, ...p, ...(date ? { date } : {}) });
       } catch {
         failed.push(f.name || 'sin nombre');
       }
@@ -522,6 +525,26 @@ function textFields() {
   g.append(el('p', { class: 'note' }, 'Se muestra solo en los estilos que tienen hueco para texto.'));
   return g;
 }
+function captionGroup() {
+  const on = state.caption.enabled;
+  const g = el('div', { class: 'group' });
+  const sw = el('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(on), id: 'caption-switch' },
+    '<span class="switch-lbl">Fecha y lugar</span><span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>');
+  sw.addEventListener('click', () => {
+    state = setCaption(state, { enabled: !state.caption.enabled });
+    const top = stage.scrollTop;
+    renderStep();
+    stage.scrollTop = top;
+  });
+  g.append(sw);
+  if (on) {
+    const i = el('input', { type: 'text', class: 'field', id: 'caption-place', placeholder: 'Lugar (opcional)', maxlength: 60, 'aria-label': 'Lugar', value: state.caption.place });
+    i.addEventListener('input', () => { state = setCaption(state, { place: i.value }); schedulePreview(false); });
+    g.append(i);
+  }
+  g.append(el('p', { class: 'note' }, 'Un pie con la fecha de tus fotos. El lugar lo escribes tú; la app no consulta nada en internet.'));
+  return g;
+}
 // Fila de filtros: una miniatura viva del collage actual por filtro (a intensidad 1,
 // para mostrar su carácter) y un deslizador con la intensidad aplicada de verdad.
 let tilesTimer = 0;
@@ -600,6 +623,7 @@ function stepAjustes() {
   stage.append(paletteGroup());
   stage.append(swatches());
   stage.append(textFields());
+  if (!isCarousel()) stage.append(captionGroup());
   stage.append(filterRow());
   const notice = leftOutNotice();
   if (notice) stage.append(notice);

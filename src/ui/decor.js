@@ -38,7 +38,7 @@ export function defaultCaptionSlot(background) {
   const m = /^#([0-9a-f]{6})$/i.exec(String(background));
   const n = m ? parseInt(m[1], 16) : 0x1f1f1f;
   const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return { type: 'text', slot: 'caption', x: 0.05, y: 0.955, size: 0.02, font: 'sans', align: 'left',
+  return { type: 'text', slot: 'caption', x: 0.05, y: 0.968, size: 0.018, font: 'sans', align: 'left',
     color: lum > 0.5 ? '#5A5750' : '#C9C4B8' };
 }
 
