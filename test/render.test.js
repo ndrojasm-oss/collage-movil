@@ -251,3 +251,67 @@ test('opts.palette tiñe el texto y el marco sin tocar el estilo', () => {
   renderCollage(sin, st, [photo()], { ...base, text: { title: 'a' } });
   assert.ok(!sin.calls.some((c) => c[0] === 'fillRect' && c[c.length - 1] === '#abcdef'));
 });
+
+/* ---------- Pie (caption) ---------- */
+function capCtx() {
+  const ctx = fakeCtx();
+  const orig = ctx.fillText;
+  ctx.fillText = function (...a) { this.calls.push(['fillText', ...a, this.font, this.fillStyle, this.textAlign]); };
+  void orig;
+  return ctx;
+}
+const CAP = 'del 12 al 15 de agosto de 2026 · Lisboa';
+const caps = (ctx) => ctx.calls.filter((c) => c[0] === 'fillText' && c[1] === CAP);
+
+test('con el pie desactivado no se dibuja ninguna ranura caption', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'caption', x: 0.1, y: 0.9, size: 0.02 }] };
+  for (const o of [{}, { caption: '' }, { caption: null }, { caption: 5 }]) {
+    const ctx = capCtx(); renderCollage(ctx, st, [], { ...base, ...o });
+    assert.equal(names(ctx).filter((n) => n === 'fillText').length, 0);
+  }
+});
+
+test('un lugar con caracteres raros no rompe el dibujo', () => {
+  const weird = ['\u0000‏\ud83d', 'a'.repeat(5000), '‮<script>"\'\\', 'ñ\uD800x'];
+  for (const s of weird) {
+    for (const st of [S('postal'), S('editorial'), S('rejilla-4')]) {
+      const ctx = capCtx();
+      assert.doesNotThrow(() => renderCollage(ctx, st, [photo()], { ...base, caption: s }));
+    }
+  }
+});
+
+test('cada estilo con ranura caption dibuja el pie con su propia fuente, alineación y color (no el mismo para todos)', () => {
+  const look = (id) => {
+    const ctx = capCtx(); renderCollage(ctx, S(id), [], { ...base, caption: CAP });
+    const c = caps(ctx); assert.equal(c.length, 1, id);
+    return { font: c[0][4], color: c[0][5], align: c[0][6], x: c[0][2], y: c[0][3] };
+  };
+  const p = look('postal'), e = look('editorial');
+  assert.match(p.font, /Fraunces/); assert.match(e.font, /Fraunces/);
+  assert.notDeepEqual(p, e);
+  assert.notEqual(p.align, e.align);
+  assert.notEqual(p.color, e.color);
+});
+
+test('un estilo sin ranura caption usa una ranura por defecto discreta abajo a la izquierda', () => {
+  const ctx = capCtx(); renderCollage(ctx, S('rejilla-4'), [], { ...base, caption: CAP });
+  const c = caps(ctx); assert.equal(c.length, 1);
+  assert.equal(c[0][6], 'left');
+  assert.ok(c[0][2] < base.width * 0.2 && c[0][3] > base.height * 0.9);
+  assert.match(c[0][4], /Inter/);
+});
+
+test('con paleta automática el color del pie es el color de texto sugerido', () => {
+  const pal = { background: '#222222', frame: '#abcdef', text: '#fedcba' };
+  for (const st of [S('postal'), S('editorial'), S('rejilla-4')]) {
+    const ctx = capCtx(); renderCollage(ctx, st, [], { ...base, caption: CAP, palette: pal });
+    assert.equal(caps(ctx)[0][5], '#fedcba');
+  }
+});
+
+test('un pack con ranura caption malformada no rompe y se ignora', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'caption' }, { type: 'text', slot: 'caption', x: 'a', y: 2, align: 9, size: -1, font: {} }] };
+  const ctx = capCtx();
+  assert.doesNotThrow(() => renderCollage(ctx, st, [], { ...base, caption: CAP }));
+});
