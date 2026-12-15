@@ -214,3 +214,22 @@
 - [ ] **Step 3:** Implementar `filterCss` interpolando cada receta de `ctx.filter` según la intensidad; en `render.js` aplicar el filtro al resultado final (el fondo, las fotos y la decoración), no solo a cada foto, y mantener el formato antiguo de cadena aceptado como `{ id: cadena, intensity: 1 }`.
 - [ ] **Step 4:** `npm test` → PASA.
 - [ ] **Step 5:** Fila de filtros en el paso Ajustes con una miniatura de vista previa por filtro y un deslizador de intensidad; verificar a 412x915. Commit.
+
+### Task 13: Carrusel panorámico para Instagram (añadido a petición del usuario; se ejecuta después de la Tarea 12)
+
+Un solo collage largo que se corta en 2, 3 o 4 láminas 4:5 del mismo tamaño; al deslizar en Instagram parece una sola imagen continua. Las fotos, el fondo y el texto pueden cruzar el corte. El filtro se aplica a toda la franja antes de cortar.
+
+**Files:**
+- Create: `src/core/carousel.js`, `src/styles/carousel.js`
+- Modify: `src/ui/app.js`, `src/ui/theme.css` (sección "Carrusel" en el paso Estilo, con líneas de corte en la vista previa), `src/ui/export.js` (exportar cada lámina)
+- Test: `test/carousel.test.js`
+
+**Interfaces:**
+- Consumes: `renderCollage`, `computeCells`, `exportSize`, `filterCss`.
+- Produces: `panoramaSize(slides: 2|3|4, slideLongSide = 1350): { w: number, h: number }` (lámina 4:5, ancho total = slides × ancho de lámina); `sliceRects(slides, w, h): Rect[]` (láminas contiguas sin huecos ni solapes); `seamCrossings(style: Style, slides): number[]` (índices de celdas que cruzan un corte); `CAROUSEL_STYLES: Style[]` (al menos 2 estilos por cada número de láminas, con `slides` y `formats: ['4:5']`; fuera de `BUILTIN_STYLES`, que sigue teniendo 12); `exportCarousel(canvas, slides, name): Promise<Blob[]>` (láminas PNG en orden) y compartir todas con una sola llamada a `navigator.share({ files })`, o descargarlas numeradas `carrusel-1.png`, `carrusel-2.png`… si no hay Web Share.
+
+- [ ] **Step 1: Tests.** `panoramaSize(3) da 3240x1350`, `sliceRects(3, 3240, 1350) devuelve 3 láminas de 1080x1350 que cubren la franja sin huecos`, `seamCrossings detecta una celda que cruza el corte entre láminas 1 y 2`, `todos los CAROUSEL_STYLES pasan validateStyle y tienen al menos una celda que cruza un corte`, `hay al menos 2 estilos por cada número de láminas 2, 3 y 4`, `el filtro se aplica una sola vez sobre la franja completa y no por lámina`, `exportCarousel devuelve una imagen por lámina en orden`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar las funciones; el collage se dibuja una sola vez en un lienzo panorámico y las láminas se recortan de él.
+- [ ] **Step 4:** `npm test` → PASA. Verificación visual a 412x915: la vista previa muestra la franja con las líneas de corte, y el desplazamiento entre láminas se ve continuo.
+- [ ] **Step 5:** Commit.
