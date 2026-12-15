@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSize, exportFileName, exportAndShare, exportErrorMessage, ExportError, REVOKE_DELAY_MS, GENERIC_ERROR } from '../src/ui/export.js';
+import {
+  exportSize, exportFileName, exportAndShare, exportErrorMessage, ExportError, REVOKE_DELAY_MS, GENERIC_ERROR,
+  toBlob, download, shareOrDownload, exportAndSave,
+} from '../src/ui/export.js';
 
 function fakeEnv({ share, canShare, blob = { size: 3, type: 'image/png' } } = {}) {
   const log = { clicks: [], revoked: [], created: [], appended: 0 };
@@ -111,4 +114,99 @@ test('exportFileName solo usa letras, dígitos, espacios, punto, guion y guion b
   const n = exportFileName(new Date(2026, 11, 5, 10, 0, 0));
   assert.equal(n, 'Collage 2026-12-05.png');
   assert.match(n, /^[A-Za-z0-9 ._-]+$/);
+});
+
+/* ---------- Piezas reutilizables: toBlob, download, shareOrDownload ---------- */
+
+const mkFile = (name) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
+
+test('exportAndShare pasa a navigator.share un File real con nombre, tipo y título', async () => {
+  const calls = { canShare: [], share: [] };
+  const { canvas, env } = fakeEnv({
+    canShare: (d) => { calls.canShare.push(d); return true; },
+    share: async (d) => { calls.share.push(d); },
+  });
+  await exportAndShare(canvas, 'Collage 2026-12-15.png', env);
+  assert.equal(calls.share.length, 1);
+  const [file] = calls.share[0].files;
+  assert.ok(file instanceof File);
+  assert.equal(file.name, 'Collage 2026-12-15.png');
+  assert.equal(file.type, 'image/png');
+  assert.equal(calls.share[0].title, 'Collage');
+  assert.equal(calls.canShare.length, 1);
+  assert.deepEqual(calls.canShare[0], { files: [file] });
+});
+
+test('exportAndShare usa env.File si se inyecta', async () => {
+  const made = [];
+  class FakeFile { constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts.type; made.push(this); } }
+  const shared = [];
+  const { canvas, env } = fakeEnv({ canShare: () => true, share: async (d) => { shared.push(d); } });
+  await exportAndShare(canvas, 'a.png', { ...env, File: FakeFile });
+  assert.equal(made.length, 1);
+  assert.equal(shared[0].files[0], made[0]);
+});
+
+test('no se llama a share cuando canShare es false', async () => {
+  let shareCalls = 0;
+  const { canvas, env, log } = fakeEnv({ canShare: () => false, share: async () => { shareCalls++; } });
+  assert.equal(await exportAndShare(canvas, 'a.png', env), 'downloaded');
+  assert.equal(shareCalls, 0);
+  assert.equal(log.clicks.length, 1);
+});
+
+test('toBlob entrega un PNG y rechaza con ExportError si el lienzo no da imagen', async () => {
+  const blob = await toBlob({ toBlob: (cb, type) => cb({ type }) });
+  assert.equal(blob.type, 'image/png');
+  await assert.rejects(toBlob({ toBlob: (cb) => cb(null) }), (e) => e instanceof ExportError);
+});
+
+test('download crea el enlace, hace clic y libera la URL tras REVOKE_DELAY_MS', () => {
+  const { env, log } = fakeEnv({});
+  download({ size: 1 }, 'x.png', env);
+  assert.deepEqual(log.clicks, [{ href: 'blob:fake', download: 'x.png' }]);
+  assert.deepEqual(log.revoked, []);
+  assert.equal(log.timers[0].ms, REVOKE_DELAY_MS);
+  log.timers[0].fn();
+  assert.deepEqual(log.revoked, ['blob:fake']);
+});
+
+test('shareOrDownload con varios archivos llama a share UNA vez con todos en orden', async () => {
+  const shared = [];
+  const { env, log } = fakeEnv({ canShare: () => true, share: async (d) => { shared.push(d); } });
+  const files = [mkFile('c 1.png'), mkFile('c 2.png'), mkFile('c 3.png')];
+  assert.equal(await shareOrDownload(files, env, { title: 'Carrusel' }), 'shared');
+  assert.equal(shared.length, 1);
+  assert.deepEqual(shared[0].files.map((f) => f.name), ['c 1.png', 'c 2.png', 'c 3.png']);
+  assert.equal(shared[0].title, 'Carrusel');
+  assert.equal(log.clicks.length, 0);
+});
+
+test('shareOrDownload sin Web Share descarga cada archivo con su nombre, en orden', async () => {
+  const { env, log } = fakeEnv({});
+  const files = [mkFile('Collage 2026-12-15 carrusel 1.png'), mkFile('Collage 2026-12-15 carrusel 2.png')];
+  assert.equal(await shareOrDownload(files, env), 'downloaded');
+  assert.deepEqual(log.clicks.map((c) => c.download), ['Collage 2026-12-15 carrusel 1.png', 'Collage 2026-12-15 carrusel 2.png']);
+  assert.match(log.clicks[0].download, /^[A-Za-z0-9 ._-]+$/);
+});
+
+test('shareOrDownload: AbortError cancela sin descargar; otro error descarga todo', async () => {
+  const abort = fakeEnv({ canShare: () => true, share: async () => { const e = new Error('x'); e.name = 'AbortError'; throw e; } });
+  assert.equal(await shareOrDownload([mkFile('a.png'), mkFile('b.png')], abort.env), 'cancelled');
+  assert.equal(abort.log.clicks.length, 0);
+  const boom = fakeEnv({ canShare: () => true, share: async () => { throw new Error('boom'); } });
+  assert.equal(await shareOrDownload([mkFile('a.png'), mkFile('b.png')], boom.env), 'downloaded-after-share-error');
+  assert.equal(boom.log.clicks.length, 2);
+});
+
+test('exportAndSave siempre descarga y nunca abre la hoja de compartir', async () => {
+  let shareCalls = 0, canShareCalls = 0;
+  const { canvas, env, log } = fakeEnv({
+    canShare: () => { canShareCalls++; return true; },
+    share: async () => { shareCalls++; },
+  });
+  assert.equal(await exportAndSave(canvas, 'a.png', env), 'downloaded');
+  assert.equal(shareCalls, 0);
+  assert.equal(canShareCalls, 0);
+  assert.deepEqual(log.clicks, [{ href: 'blob:fake', download: 'a.png' }]);
 });

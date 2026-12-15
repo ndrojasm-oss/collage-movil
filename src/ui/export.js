@@ -27,7 +27,7 @@ export function exportFileName(date = new Date()) {
   return `Collage ${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}.png`;
 }
 
-function toBlob(canvas) {
+export function toBlob(canvas) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
@@ -36,7 +36,7 @@ function toBlob(canvas) {
   });
 }
 
-function download(blob, name, env) {
+export function download(blob, name, env = globalThis) {
   const url = env.URL.createObjectURL(blob);
   const a = env.document.createElement('a');
   a.href = url;
@@ -49,24 +49,42 @@ function download(blob, name, env) {
   (env.setTimeout || setTimeout)(() => env.URL.revokeObjectURL(url), REVOKE_DELAY_MS);
 }
 
-// Devuelve 'shared', 'downloaded', 'cancelled' (la persona cerró la hoja de compartir)
-// o 'downloaded-after-share-error' (compartir falló y se descargó en su lugar).
-export async function exportAndShare(canvas, name, env = globalThis) {
-  const blob = await toBlob(canvas);
+// Convierte un Blob en File (env.File permite inyectarlo en las pruebas). Sin File
+// disponible devuelve el propio Blob con su nombre: solo sirve para descargar.
+export function makeFile(blob, name, env = globalThis) {
+  const F = env.File ?? (typeof File !== 'undefined' ? File : null);
+  return F ? new F([blob], name, { type: 'image/png' }) : Object.assign(blob, { name });
+}
+
+// Política de envío para uno o varios archivos: si el navegador puede compartirlos
+// se abre la hoja de compartir UNA sola vez con todos, en orden; si no, o si falla,
+// se descargan uno a uno con su nombre. Devuelve 'shared', 'downloaded', 'cancelled'
+// (la persona cerró la hoja) o 'downloaded-after-share-error'.
+export async function shareOrDownload(files, env = globalThis, { title = 'Collage' } = {}) {
   const nav = env.navigator || {};
-  if (typeof nav.share === 'function' && typeof nav.canShare === 'function' && typeof File !== 'undefined') {
-    const file = new File([blob], name, { type: 'image/png' });
-    if (nav.canShare({ files: [file] })) {
-      try {
-        await nav.share({ files: [file], title: 'Collage' });
-        return 'shared';
-      } catch (e) {
-        if (e && e.name === 'AbortError') return 'cancelled';
-        download(blob, name, env);
-        return 'downloaded-after-share-error';
-      }
+  const downloadAll = () => files.forEach((f) => download(f, f.name, env));
+  if (typeof nav.share === 'function' && typeof nav.canShare === 'function' && nav.canShare({ files })) {
+    try {
+      await nav.share({ files, title });
+      return 'shared';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return 'cancelled';
+      downloadAll();
+      return 'downloaded-after-share-error';
     }
   }
-  download(blob, name, env);
+  downloadAll();
+  return 'downloaded';
+}
+
+export async function exportAndShare(canvas, name, env = globalThis) {
+  const blob = await toBlob(canvas);
+  return shareOrDownload([makeFile(blob, name, env)], env, { title: 'Collage' });
+}
+
+// "Guardar en el móvil": descarga siempre, sin abrir la hoja de compartir.
+export async function exportAndSave(canvas, name, env = globalThis) {
+  const blob = await toBlob(canvas);
+  download(makeFile(blob, name, env), name, env);
   return 'downloaded';
 }
