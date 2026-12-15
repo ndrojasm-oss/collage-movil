@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createState, canAdvance, advance, back, goTo, addPhotos, removePhoto,
   setStyle, setFormat, formatSize, stylesForFormat, leftOutPhotos,
+  takePhoto, leftOutIndices, leftOutMessage,
 } from '../src/ui/steps.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
 
@@ -57,4 +58,22 @@ test('formatSize y fotos sobrantes', () => {
   let s = addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b'), ph('c')]);
   s = setStyle(s, 'rejilla-2');
   assert.deepEqual(leftOutPhotos(s).map((p) => p.id), ['c']);
+});
+
+test('takePhoto devuelve la foto quitada para poder liberarla', () => {
+  const s = addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b')]);
+  const { state, removed } = takePhoto(s, 'a');
+  assert.equal(removed.id, 'a');
+  assert.deepEqual(state.photos.map((p) => p.id), ['b']);
+  assert.equal(takePhoto(s, 'zz').removed, null);
+});
+
+test('leftOutIndices y leftOutMessage nombran las fotos que quedan fuera', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b'), ph('c'), ph('d')]);
+  s = setStyle(s, 'rejilla-2');
+  assert.deepEqual(leftOutIndices(s), [3, 4]);
+  assert.equal(leftOutMessage([3, 4]), 'Quedan fuera las fotos 3 y 4.');
+  assert.equal(leftOutMessage([5]), 'Queda fuera la foto 5.');
+  assert.equal(leftOutMessage([4, 5, 6]), 'Quedan fuera las fotos 4, 5 y 6.');
+  assert.equal(leftOutMessage([]), '');
 });

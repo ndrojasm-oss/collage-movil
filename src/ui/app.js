@@ -4,8 +4,8 @@ import { loadPhoto } from '../core/photos.js';
 import { renderCollage } from './render.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
-  addPhotos, removePhoto, setStyle, setFormat, setOption, setText,
-  formatSize, leftOutPhotos,
+  addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
+  formatSize, leftOutIndices, leftOutMessage,
 } from './steps.js';
 
 const STYLES = BUILTIN_STYLES;
@@ -36,6 +36,15 @@ const el = (tag, attrs = {}, html = '') => {
   return e;
 };
 const styleById = (id) => STYLES.find((s) => s.id === id) || STYLES[0];
+
+// Libera la memoria de los bitmaps de fotos que se descartan (quitar, reemplazar, vaciar).
+function releasePhotos(photos) {
+  (photos || []).forEach((p) => { if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); });
+}
+function leftOutNotice() {
+  const msg = leftOutMessage(leftOutIndices(state, STYLES));
+  return msg ? el('p', { class: 'warn', role: 'status' }, msg) : null;
+}
 
 /* ---------- Fotos de relleno para las vistas previas ---------- */
 const TONES = [['#8C857A', '#5F5B55'], ['#C9BFAF', '#9A8F7E'], ['#4A4C52', '#2F3035'], ['#B2704F', '#7E4A33'], ['#D8D1C4', '#A79F90'], ['#6E6A63', '#45433F']];
@@ -165,16 +174,24 @@ function stepFotos() {
   if (n) {
     stage.append(el('div', { class: 'count-row' }, `<h2>Tu selección</h2><span>${n} ${n === 1 ? 'foto' : 'fotos'}</span>`));
     const ul = el('ul', { class: 'thumbs' });
+    const outSet = new Set(leftOutIndices(state, STYLES));
     state.photos.forEach((p, i) => {
-      const li = el('li', { class: 'thumb' });
+      const li = el('li', { class: `thumb${outSet.has(i + 1) ? ' out' : ''}` });
+      if (outSet.has(i + 1)) li.append(el('span', { class: 'out-tag' }, 'Fuera'));
       li.append(thumbCanvas(p));
       li.append(el('span', { class: 'num' }, String(i + 1)));
       const rm = el('button', { class: 'rm', type: 'button', 'aria-label': `Quitar foto ${i + 1}` }, `<span>${icon('close')}</span>`);
-      rm.addEventListener('click', () => go(removePhoto(state, p.id)));
+      rm.addEventListener('click', () => {
+        const { state: next, removed } = takePhoto(state, p.id);
+        releasePhotos(removed ? [removed] : []);
+        go(next);
+      });
       li.append(rm);
       ul.append(li);
     });
     stage.append(ul);
+    const notice = leftOutNotice();
+    if (notice) stage.append(notice);
   }
 }
 
@@ -205,8 +222,8 @@ function stepEstilo() {
     ul.append(li);
   });
   stage.append(ul);
-  const out = leftOutPhotos(state, STYLES).length;
-  if (out) stage.append(el('p', { class: 'warn' }, `Este estilo tiene ${styleById(state.styleId).cells.length} huecos: ${out === 1 ? 'una foto queda fuera' : `${out} fotos quedan fuera`} (las últimas).`));
+  const notice = leftOutNotice();
+  if (notice) stage.append(notice);
 }
 
 /* ---------- Paso 3: Ajustes ---------- */
@@ -277,6 +294,8 @@ function stepAjustes() {
   stage.append(swatches());
   stage.append(textFields());
   stage.append(filterRow());
+  const notice = leftOutNotice();
+  if (notice) stage.append(notice);
   schedulePreview();
 }
 

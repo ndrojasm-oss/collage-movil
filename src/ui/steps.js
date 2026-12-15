@@ -93,3 +93,23 @@ export function leftOutPhotos(state, styles = BUILTIN_STYLES) {
   if (!style) return [];
   return state.photos.slice(style.cells.length);
 }
+
+// Quita una foto y la devuelve, para que quien llama libere su bitmap.
+export function takePhoto(state, id) {
+  const removed = state.photos.find((p) => p.id === id) || null;
+  return { state: removed ? removePhoto(state, id) : state, removed };
+}
+
+// Números (base 1) de las fotos que no caben en el estilo actual.
+export function leftOutIndices(state, styles = BUILTIN_STYLES) {
+  const n = leftOutPhotos(state, styles).length;
+  const first = state.photos.length - n;
+  return Array.from({ length: n }, (_, i) => first + i + 1);
+}
+
+export function leftOutMessage(indices) {
+  if (!indices.length) return '';
+  if (indices.length === 1) return `Queda fuera la foto ${indices[0]}.`;
+  const head = indices.slice(0, -1).join(', ');
+  return `Quedan fuera las fotos ${head} y ${indices[indices.length - 1]}.`;
+}
