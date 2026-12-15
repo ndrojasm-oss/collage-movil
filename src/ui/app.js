@@ -9,7 +9,7 @@ import {
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
 import { FILTERS } from '../core/filters.js';
-import { exportSize, exportFileName, exportAndShare } from './export.js';
+import { exportSize, exportFileName, exportAndShare, exportErrorMessage, ExportError, GENERIC_ERROR } from './export.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
@@ -532,12 +532,14 @@ async function runExport(btn, status) {
     const { w, h } = exportSize(state.format);
     big = document.createElement('canvas');
     big.width = w; big.height = h;
+    if (!big.getContext('2d')) throw new ExportError(GENERIC_ERROR);
     paint(big, styleById(state.styleId), state.photos, { preview: false });
     const result = await exportAndShare(big, exportFileName(new Date()));
     if (result === 'shared') status.textContent = 'Listo, collage compartido';
+    else if (result === 'downloaded-after-share-error') status.textContent = 'No pude abrir el menú de compartir; guardé la imagen en descargas.';
     else if (result === 'downloaded') status.textContent = 'Listo, collage guardado en descargas';
   } catch (e) {
-    status.textContent = (e && e.message) || 'No se pudo guardar el collage. Inténtalo de nuevo.';
+    status.textContent = exportErrorMessage(e);
     status.style.color = 'var(--acento)';
   } finally {
     if (big) { big.width = 0; big.height = 0; }

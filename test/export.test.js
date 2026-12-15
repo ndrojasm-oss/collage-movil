@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSize, exportFileName, exportAndShare } from '../src/ui/export.js';
+import { exportSize, exportFileName, exportAndShare, exportErrorMessage, ExportError, REVOKE_DELAY_MS, GENERIC_ERROR } from '../src/ui/export.js';
 
 function fakeEnv({ share, canShare, blob = { size: 3, type: 'image/png' } } = {}) {
   const log = { clicks: [], revoked: [], created: [], appended: 0 };
@@ -19,7 +19,10 @@ function fakeEnv({ share, canShare, blob = { size: 3, type: 'image/png' } } = {}
     createObjectURL: (b) => { log.created.push(b); return 'blob:fake'; },
     revokeObjectURL: (u) => { log.revoked.push(u); },
   };
-  return { canvas, env: { navigator: nav, document: doc, URL: url }, log };
+  const timers = [];
+  const setTimeoutFake = (fn, ms) => { timers.push({ fn, ms }); };
+  log.timers = timers;
+  return { canvas, env: { navigator: nav, document: doc, URL: url, setTimeout: setTimeoutFake }, log };
 }
 
 test('exportSize 9:16 da 1215x2160', () => {
@@ -54,7 +57,10 @@ test('exportAndShare descarga el PNG si no hay Web Share', async () => {
   const r = await exportAndShare(canvas, 'Collage 2026-12-15.png', env);
   assert.equal(r, 'downloaded');
   assert.deepEqual(log.clicks, [{ href: 'blob:fake', download: 'Collage 2026-12-15.png' }]);
-  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(log.revoked, [], 'no se libera al instante');
+  assert.equal(log.timers.length, 1);
+  assert.ok(log.timers[0].ms >= 30000 && log.timers[0].ms === REVOKE_DELAY_MS);
+  log.timers[0].fn();
   assert.deepEqual(log.revoked, ['blob:fake']);
 });
 
@@ -73,10 +79,27 @@ test('AbortError al compartir no descarga y devuelve cancelled', async () => {
   assert.equal(log.clicks.length, 0);
 });
 
-test('otro error de share cae a la descarga', async () => {
-  const { canvas, env, log } = fakeEnv({ canShare: () => true, share: async () => { throw new Error('boom'); } });
-  assert.equal(await exportAndShare(canvas, 'a.png', env), 'downloaded');
+test('NotAllowedError al compartir descarga una sola vez y lo indica', async () => {
+  const { canvas, env, log } = fakeEnv({
+    canShare: () => true,
+    share: async () => { const e = new Error('x'); e.name = 'NotAllowedError'; throw e; },
+  });
+  assert.equal(await exportAndShare(canvas, 'a.png', env), 'downloaded-after-share-error');
   assert.equal(log.clicks.length, 1);
+  assert.equal(log.created.length, 1);
+});
+
+test('otro error de share cae a la descarga y lo indica', async () => {
+  const { canvas, env, log } = fakeEnv({ canShare: () => true, share: async () => { throw new Error('boom'); } });
+  assert.equal(await exportAndShare(canvas, 'a.png', env), 'downloaded-after-share-error');
+  assert.equal(log.clicks.length, 1);
+});
+
+test('exportErrorMessage: solo muestra errores propios en español', () => {
+  assert.equal(exportErrorMessage(new ExportError('Algo en español')), 'Algo en español');
+  assert.equal(exportErrorMessage(new TypeError("Cannot read properties of null (reading 'drawImage')")), GENERIC_ERROR);
+  assert.equal(exportErrorMessage(undefined), GENERIC_ERROR);
+  assert.match(GENERIC_ERROR, /menos fotos/);
 });
 
 test('toBlob nulo rechaza con mensaje en español', async () => {
