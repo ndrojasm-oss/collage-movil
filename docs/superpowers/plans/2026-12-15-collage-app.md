@@ -254,7 +254,7 @@ La app mira los colores de las fotos y propone el fondo, el marco y el color del
 
 ### Task 15: Fecha y lugar como pie, opcional (añadida a petición del usuario; después de la Tarea 14)
 
-Un pie discreto con la fecha de las fotos y un lugar, **desactivado por defecto**. Útil sobre todo en postal de viaje y en el estilo editorial.
+Un pie discreto con la fecha de las fotos y un lugar, **desactivado por defecto**. Útil sobre todo en postal de viaje y en el estilo editorial. **El pie toma el estilo del collage**: cada estilo define su propia ranura `caption` con su tipografía (serif en editorial y postal, sans en rejillas y tira de película), tamaño, alineación, posición y color propios, y el color sigue la paleta del estilo o la paleta automática si está activa; un estilo sin ranura `caption` usa una ranura por defecto discreta abajo a la izquierda.
 
 **Files:**
 - Create: `src/core/exifdate.js`
@@ -264,7 +264,7 @@ Un pie discreto con la fecha de las fotos y un lugar, **desactivado por defecto*
 **Interfaces:**
 - Produces: `readPhotoDate(file: Blob): Promise<Date | null>` (lee `DateTimeOriginal` del EXIF con un lector JPEG propio mínimo; si no hay, usa `file.lastModified`); `formatCaption(dates: Date[], place: string): string` (un día: `12 de agosto de 2026`; varios días del mismo mes: `del 12 al 15 de agosto de 2026`; varios meses: `agosto – septiembre de 2026`; añade ` · lugar` si hay lugar).
 
-- [ ] **Step 1: Tests.** `readPhotoDate lee DateTimeOriginal de un JPEG de prueba`, `readPhotoDate devuelve lastModified si no hay EXIF`, `formatCaption cubre un día, un mes y varios meses en español`, `formatCaption sin lugar no deja separadores`, `con el pie desactivado no se dibuja ninguna ranura caption`, `un lugar con caracteres raros no rompe el dibujo`.
+- [ ] **Step 1: Tests.** `readPhotoDate lee DateTimeOriginal de un JPEG de prueba`, `readPhotoDate devuelve lastModified si no hay EXIF`, `formatCaption cubre un día, un mes y varios meses en español`, `formatCaption sin lugar no deja separadores`, `con el pie desactivado no se dibuja ninguna ranura caption`, `un lugar con caracteres raros no rompe el dibujo`, `cada estilo con ranura caption dibuja el pie con su propia fuente, alineación y color (no el mismo para todos)`, `con paleta automática el color del pie es el color de texto sugerido`.
 - [ ] **Step 2:** `npm test` → FALLA.
 - [ ] **Step 3:** Implementar. El lugar lo escribe el usuario a mano: la app no consulta ningún servicio de internet para nombrar lugares, y Chrome en Android puede quitar el GPS de las fotos elegidas; si algún día se añade una consulta en línea, será opcional y avisando antes.
 - [ ] **Step 4:** `npm test` → PASA. Verificación visual de postal y editorial con y sin pie.
