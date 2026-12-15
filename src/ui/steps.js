@@ -25,6 +25,8 @@ export function createState(styles = BUILTIN_STYLES) {
     gap: 12,
     radius: 12,
     background: null, // null = fondo propio del estilo
+    autoPalette: false, // proponer fondo, marco y texto según las fotos
+    palette: null,      // { background, frame, text } calculada de las fotos
     filter: { id: 'ninguno', intensity: 1 },
     text: { title: '', subtitle: '' },
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
@@ -172,4 +174,20 @@ export function leftOutMessage(indices) {
   if (indices.length === 1) return `Queda fuera la foto ${indices[0]}.`;
   const head = indices.slice(0, -1).join(', ');
   return `Quedan fuera las fotos ${head} y ${indices[indices.length - 1]}.`;
+}
+
+// Paleta automática: con autoPalette activo la paleta calculada manda sobre el
+// fondo elegido a mano, pero este no se borra, así que al apagarla vuelve.
+export function setAutoPalette(state, on) {
+  return { ...state, autoPalette: !!on };
+}
+export function setPalette(state, palette) {
+  return { ...state, palette: palette || null };
+}
+export function effectivePalette(state) {
+  return state.autoPalette && state.palette ? state.palette : null;
+}
+export function effectiveBackground(state) {
+  const p = effectivePalette(state);
+  return p ? p.background : state.background || null;
 }

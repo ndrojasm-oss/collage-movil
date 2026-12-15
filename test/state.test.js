@@ -199,3 +199,27 @@ test('ALL_STYLES junta los incluidos y los de carrusel para buscar por id (fuera
   const n = CAROUSEL_STYLES.find((c) => c.id === s.styleId).cells.length;
   assert.deepEqual(leftOutIndices(s, ALL_STYLES), Array.from({ length: 12 - n }, (_, i) => n + i + 1));
 });
+
+test('con autoPalette activo el fondo elegido a mano se ignora, y al desactivarlo vuelve el anterior', async () => {
+  const { setOption, setAutoPalette, setPalette, effectiveBackground, effectivePalette } = await import('../src/ui/steps.js');
+  let s = createState(BUILTIN_STYLES);
+  assert.equal(s.autoPalette, false);
+  assert.equal(effectiveBackground(s), null);
+  s = setOption(s, 'background', '#1E1F22');
+  s = setPalette(s, { background: '#d8c9b4', frame: '#f5efe6', text: '#1e1f22' });
+  assert.equal(effectiveBackground(s), '#1E1F22');
+  assert.equal(effectivePalette(s), null);
+  s = setAutoPalette(s, true);
+  assert.equal(effectiveBackground(s), '#d8c9b4');
+  assert.equal(effectivePalette(s).text, '#1e1f22');
+  assert.equal(s.background, '#1E1F22');
+  s = setAutoPalette(s, false);
+  assert.equal(effectiveBackground(s), '#1E1F22');
+  assert.equal(effectivePalette(s), null);
+});
+
+test('autoPalette activo sin paleta calculada usa el fondo manual', async () => {
+  const { setAutoPalette, effectiveBackground } = await import('../src/ui/steps.js');
+  const s = setAutoPalette(createState(BUILTIN_STYLES), true);
+  assert.equal(effectiveBackground(s), null);
+});

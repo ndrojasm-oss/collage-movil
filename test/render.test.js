@@ -235,3 +235,19 @@ test('celda con foto dibuja su marco', () => {
   const ctx = fakeCtx(); renderCollage(ctx, S('polaroid'), [photo()], base);
   assert.equal(names(ctx).filter((n) => n === 'fillRect').length, 2);
 });
+
+test('opts.palette tiñe el texto y el marco sin tocar el estilo', () => {
+  const st = { ...plain, decor: [
+    { type: 'text', slot: 'title', x: 0.1, y: 0.1, color: '#111111' },
+    { type: 'frame', style: 'polaroid', color: '#FAF8F4' },
+  ] };
+  const pal = { background: '#222222', frame: '#abcdef', text: '#fedcba' };
+  const ctx = fakeCtx();
+  renderCollage(ctx, st, [photo()], { ...base, text: { title: 'a' }, palette: pal });
+  assert.ok(ctx.calls.some((c) => c[0] === 'fillRect' && c[c.length - 1] === '#abcdef'));
+  assert.ok(ctx.calls.some((c) => c[0] === 'fillText'));
+  assert.equal(st.decor[0].color, '#111111');
+  const sin = fakeCtx();
+  renderCollage(sin, st, [photo()], { ...base, text: { title: 'a' } });
+  assert.ok(!sin.calls.some((c) => c[0] === 'fillRect' && c[c.length - 1] === '#abcdef'));
+});

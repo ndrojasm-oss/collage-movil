@@ -10,7 +10,7 @@
 //   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
-// opts = { width, height, gap, radius (px), background, filter, text?, preview?, createCanvas? }
+// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, preview?, createCanvas? }
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
 // dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
@@ -23,6 +23,16 @@ import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
 import { decorList, drawFrame, drawDecor } from './decor.js';
+
+// Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
+function recolor(list, palette) {
+  if (!palette) return list;
+  return list.map((d) => {
+    if (d.type === 'text' && palette.text) return { ...d, color: palette.text };
+    if ((d.type === 'frame' || d.type === 'perforations') && palette.frame) return { ...d, color: palette.frame };
+    return d;
+  });
+}
 
 function roundedPath(ctx, c, r) {
   const rad = Math.max(0, Math.min(r, c.w / 2, c.h / 2));
@@ -57,7 +67,7 @@ function defaultCreateCanvas(w, h) {
 function drawLayer(ctx, style, photos, opts, part) {
   const { width: W, height: H } = opts;
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
-  const decor = decorList(style);
+  const decor = recolor(decorList(style), opts.palette);
   const frames = decor.filter((d) => d.type === 'frame');
   const content = part !== 'markers';
   const markers = part !== 'content' && !!opts.preview;
