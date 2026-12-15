@@ -9,6 +9,7 @@ import {
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
 import { FILTERS } from '../core/filters.js';
+import { exportSize, exportFileName, exportAndShare } from './export.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
@@ -506,10 +507,43 @@ function stepExportar() {
   sizeCanvas(c, 300, Math.round(window.innerHeight * 0.4), state.format);
   paint(c, styleById(state.styleId), state.photos, { preview: false });
   card.append(c);
-  const btn = el('button', { type: 'button', class: 'btn btn-primary', disabled: '' }, 'Guardar');
+  const hasPhotos = state.photos.length > 0;
+  const btn = el('button', { type: 'button', class: 'btn btn-primary' }, 'Guardar');
+  if (!hasPhotos) btn.disabled = true;
   card.append(btn);
-  card.append(el('p', { class: 'note' }, 'La exportación en alta resolución llegará en la siguiente versión.'));
+  const { w, h } = exportSize(state.format);
+  card.append(el('p', { class: 'note' }, `Se guarda como PNG de ${w} x ${h} px.`));
+  const status = el('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, '');
+  card.append(status);
+  btn.addEventListener('click', () => runExport(btn, status));
   stage.append(card);
+}
+
+// Dibuja el collage a tamaño final en un lienzo nuevo (nunca el de la vista previa).
+async function runExport(btn, status) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = 'Preparando…';
+  status.textContent = '';
+  status.style.color = '';
+  let big = null;
+  try {
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
+    const { w, h } = exportSize(state.format);
+    big = document.createElement('canvas');
+    big.width = w; big.height = h;
+    paint(big, styleById(state.styleId), state.photos, { preview: false });
+    const result = await exportAndShare(big, exportFileName(new Date()));
+    if (result === 'shared') status.textContent = 'Listo, collage compartido';
+    else if (result === 'downloaded') status.textContent = 'Listo, collage guardado en descargas';
+  } catch (e) {
+    status.textContent = (e && e.message) || 'No se pudo guardar el collage. Inténtalo de nuevo.';
+    status.style.color = 'var(--acento)';
+  } finally {
+    if (big) { big.width = 0; big.height = 0; }
+    btn.disabled = state.photos.length === 0;
+    btn.textContent = 'Guardar';
+  }
 }
 
 /* ---------- Arranque ---------- */
