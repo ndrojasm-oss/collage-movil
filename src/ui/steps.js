@@ -1,6 +1,7 @@
 // Estado puro del flujo de 4 pasos (sin DOM). Todas las funciones devuelven un
 // estado nuevo; nunca mutan el anterior.
 import { BUILTIN_STYLES } from '../styles/builtin.js';
+import { isFilterId, clampIntensity } from '../core/filters.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -16,7 +17,7 @@ export function createState(styles = BUILTIN_STYLES) {
     gap: 12,
     radius: 12,
     background: null, // null = fondo propio del estilo
-    filter: 'ninguno',
+    filter: { id: 'ninguno', intensity: 1 },
     text: { title: '', subtitle: '' },
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
@@ -74,6 +75,15 @@ export function setFormat(state, format, styles = BUILTIN_STYLES) {
 
 export function setOption(state, key, value) {
   return { ...state, [key]: value };
+}
+
+// Filtro del collage: id desconocido -> sin cambios; intensidad ausente o no
+// numérica -> se conserva la actual; el resto se limita a 0..1.
+export function setFilter(state, id, intensity) {
+  if (!isFilterId(id)) return state;
+  const current = state.filter && Number.isFinite(state.filter.intensity) ? state.filter.intensity : 1;
+  const k = typeof intensity === 'number' && !Number.isNaN(intensity) ? clampIntensity(intensity) : current;
+  return { ...state, filter: { id, intensity: k } };
 }
 
 export function setText(state, slot, value) {

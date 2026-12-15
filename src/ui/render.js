@@ -10,18 +10,19 @@
 //   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
-// opts = { width, height, gap, radius (px), background, filter, text?, preview? }
+// opts = { width, height, gap, radius (px), background, filter, text?, preview?, createCanvas? }
+// opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
+// El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
+// dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
+// defecto OffscreenCanvas o <canvas>) y se copia al destino con ctx.filter. Así la
+// vista previa y la exportación dan el mismo resultado y ctx.filter nunca se
+// asigna por foto. Los marcadores solo de vista previa (celdas vacías y sus marcos)
+// se dibujan DESPUÉS, sin filtro, para que no se tiñan.
 // Una celda vacía solo muestra un marcador sutil si opts.preview; nunca al exportar.
 import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
+import { filterCss } from '../core/filters.js';
 import { decorList, drawFrame, drawDecor } from './decor.js';
-
-const FILTERS = {
-  ninguno: 'none',
-  calido: 'sepia(0.25) saturate(1.1)',
-  mate: 'contrast(0.9) brightness(1.05) saturate(0.85)',
-  bn: 'grayscale(1)',
-};
 
 function roundedPath(ctx, c, r) {
   const rad = Math.max(0, Math.min(r, c.w / 2, c.h / 2));
@@ -38,40 +39,86 @@ function roundedPath(ctx, c, r) {
   ctx.closePath();
 }
 
-export function renderCollage(ctx, style, photos, opts = {}) {
+function normalizeFilter(f) {
+  if (typeof f === 'string') return { id: f, intensity: 1 };
+  if (f && typeof f === 'object') return { id: f.id, intensity: f.intensity };
+  return { id: 'ninguno', intensity: 1 };
+}
+
+function defaultCreateCanvas(w, h) {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+// part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
+// 'markers' (solo marcadores de vista previa de las celdas vacías).
+function drawLayer(ctx, style, photos, opts, part) {
   const { width: W, height: H } = opts;
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
   const decor = decorList(style);
   const frames = decor.filter((d) => d.type === 'frame');
+  const content = part !== 'markers';
+  const markers = part !== 'content' && !!opts.preview;
 
   ctx.save();
-  ctx.fillStyle = opts.background || style.background || '#1F1F1F';
-  ctx.fillRect(0, 0, W, H);
+  if (content) {
+    ctx.fillStyle = opts.background || style.background || '#1F1F1F';
+    ctx.fillRect(0, 0, W, H);
+  }
 
   const cells = computeCells(style, W, H, { gap: opts.gap });
   cells.forEach((cell, i) => {
     const photo = Array.isArray(photos) ? photos[i] : null;
+    const filled = !!(photo && photo.bitmap);
+    if (filled ? !content : !markers) return;
     const rot = style.cells[i] && Number.isFinite(style.cells[i].rotate) ? style.cells[i].rotate : 0;
     ctx.save();
     if (rot) {
       const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
-    const filled = !!(photo && photo.bitmap);
     if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
     roundedPath(ctx, cell, radius);
     if (filled) {
       ctx.clip();
-      ctx.filter = FILTERS[opts.filter] || 'none';
       const s = fitCover(photo.width, photo.height, cell, photo.view);
       ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
-    } else if (opts.preview) {
+    } else {
       ctx.fillStyle = 'rgba(128,128,128,0.18)';
       ctx.fill();
     }
     ctx.restore();
   });
 
-  decor.forEach((d) => drawDecor(ctx, d, W, H, opts.text));
+  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, opts.text));
   ctx.restore();
+}
+
+export function renderCollage(ctx, style, photos, opts = {}) {
+  const { id, intensity } = normalizeFilter(opts.filter);
+  const css = filterCss(id, intensity);
+  if (css === 'none') {
+    drawLayer(ctx, style, photos, opts, 'all');
+    return;
+  }
+
+  let layer = null;
+  try {
+    layer = (opts.createCanvas || defaultCreateCanvas)(opts.width, opts.height);
+  } catch { layer = null; }
+  const lctx = layer && layer.getContext && layer.getContext('2d');
+  if (!lctx) { // sin lienzo intermedio: mejor el collage sin filtro que ninguno
+    drawLayer(ctx, style, photos, opts, 'all');
+    return;
+  }
+
+  drawLayer(lctx, style, photos, opts, 'content');
+  ctx.save();
+  ctx.filter = css;
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+  if (opts.preview) drawLayer(ctx, style, photos, opts, 'markers');
+  layer.width = 0; // libera la memoria del lienzo intermedio cuanto antes
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createState, canAdvance, advance, back, goTo, addPhotos, removePhoto,
   setStyle, setFormat, formatSize, stylesForFormat, leftOutPhotos,
-  takePhoto, leftOutIndices, leftOutMessage,
+  takePhoto, leftOutIndices, leftOutMessage, setFilter,
 } from '../src/ui/steps.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
 
@@ -76,4 +76,32 @@ test('leftOutIndices y leftOutMessage nombran las fotos que quedan fuera', () =>
   assert.equal(leftOutMessage([5]), 'Queda fuera la foto 5.');
   assert.equal(leftOutMessage([4, 5, 6]), 'Quedan fuera las fotos 4, 5 y 6.');
   assert.equal(leftOutMessage([]), '');
+});
+
+test('el filtro inicial es ninguno con intensidad 1', () => {
+  assert.deepEqual(createState(BUILTIN_STYLES).filter, { id: 'ninguno', intensity: 1 });
+});
+
+test('setFilter cambia id e intensidad sin mutar el estado anterior', () => {
+  const s = createState(BUILTIN_STYLES);
+  const t = setFilter(s, 'calido', 0.4);
+  assert.deepEqual(t.filter, { id: 'calido', intensity: 0.4 });
+  assert.deepEqual(s.filter, { id: 'ninguno', intensity: 1 });
+});
+
+test('setFilter sin intensidad conserva la actual; limita a 0..1', () => {
+  let s = setFilter(createState(BUILTIN_STYLES), 'bn', 0.3);
+  s = setFilter(s, 'vivo');
+  assert.deepEqual(s.filter, { id: 'vivo', intensity: 0.3 });
+  assert.equal(setFilter(s, 'vivo', 5).filter.intensity, 1);
+  assert.equal(setFilter(s, 'vivo', -2).filter.intensity, 0);
+});
+
+test('setFilter ignora ids inválidos y intensidades no numéricas', () => {
+  const s = setFilter(createState(BUILTIN_STYLES), 'bn', 0.3);
+  for (const bad of ['nope', 'constructor', '', null, undefined, 3]) assert.equal(setFilter(s, bad, 1), s);
+  for (const bad of [NaN, 'x', null, Infinity]) {
+    const t = setFilter(s, 'mate', bad);
+    assert.deepEqual(t.filter, { id: 'mate', intensity: bad === Infinity ? 1 : 0.3 });
+  }
 });

@@ -114,6 +114,18 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 26p
 .chip { min-height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--linea); background: none; color: var(--hueso-2); font-weight: 500; }
 .chip[aria-pressed="true"] { background: var(--hueso); color: var(--grafito); border-color: var(--hueso); }
 
+/* Filtros: fila de miniaturas con desplazamiento horizontal */
+.ftiles { display: flex; gap: 10px; margin: 0 -24px; padding: 2px 24px 6px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity; }
+.ftiles::-webkit-scrollbar { display: none; }
+.ftile { flex: 0 0 auto; width: 84px; min-height: 44px; padding: 6px 6px 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; border-radius: var(--r-m); border: 1px solid var(--linea); background: var(--grafito-2); color: var(--hueso-2); scroll-snap-align: start; }
+.fpv { width: 72px; height: 72px; display: grid; place-items: center; background: var(--grafito); border-radius: 6px; overflow: hidden; }
+.fpv canvas { display: block; border-radius: 3px; }
+.fnm { font-size: 12px; font-weight: 500; line-height: 1.2; text-align: center; }
+.ftile[aria-pressed="true"] { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); color: var(--hueso); }
+.ftile[aria-pressed="true"] .fnm { color: var(--acento-texto); font-weight: 600; }
+.fgroup { margin-top: 10px; }
+input[type="range"]:disabled { opacity: 0.35; }
+
 /* Paso 4 */
 .export-card { display: grid; place-items: center; gap: 18px; padding: 8px 0 0; }
 .export-card canvas { max-width: 70%; max-height: 40dvh; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }

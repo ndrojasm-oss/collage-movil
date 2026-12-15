@@ -8,10 +8,11 @@ import {
   LONG_PRESS_MS, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
+import { FILTERS } from '../core/filters.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
-  formatSize, leftOutIndices, leftOutMessage,
+  formatSize, leftOutIndices, leftOutMessage, setFilter,
 } from './steps.js';
 
 const STYLES = BUILTIN_STYLES;
@@ -92,7 +93,9 @@ function paint(canvas, style, photos, extra = {}) {
   const ctx = canvas.getContext('2d');
   renderCollage(ctx, style, photos, { ...drawOpts(canvas), ...extra });
 }
-function schedulePreview() {
+// refreshTiles=false cuando solo cambia el filtro: las miniaturas no dependen de él.
+function schedulePreview(refreshTiles = true) {
+  if (refreshTiles && document.querySelector('.ftile')) scheduleTiles();
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
@@ -415,21 +418,68 @@ function textFields() {
   g.append(el('p', { class: 'note' }, 'Se muestra solo en los estilos que tienen hueco para texto.'));
   return g;
 }
-// Fila de filtros: función aparte para poder sustituirla por una más rica.
+// Fila de filtros: una miniatura viva del collage actual por filtro (a intensidad 1,
+// para mostrar su carácter) y un deslizador con la intensidad aplicada de verdad.
+let tilesTimer = 0;
+let tileJob = 0;
+function paintTiles() {
+  const canvases = [...document.querySelectorAll('.ftile canvas')];
+  const style = styleById(state.styleId);
+  const photos = withPlaceholders(state.photos, style.cells.length);
+  const job = ++tileJob;
+  // Una miniatura por fotograma para no bloquear los gestos del lienzo grande.
+  const next = (i) => {
+    if (job !== tileJob || i >= canvases.length) return;
+    const c = canvases[i];
+    paint(c, style, photos, { filter: { id: c.dataset.filter, intensity: 1 }, preview: false });
+    requestAnimationFrame(() => next(i + 1));
+  };
+  requestAnimationFrame(() => next(0));
+}
+function scheduleTiles() {
+  clearTimeout(tilesTimer);
+  tilesTimer = setTimeout(paintTiles, 220);
+}
 function filterRow() {
-  const FILTER_LABELS = [['ninguno', 'Ninguno'], ['calido', 'Cálido'], ['mate', 'Mate'], ['bn', 'Blanco y negro']];
   const g = el('div', { class: 'group' }, '<div class="lbl">Filtro</div>');
-  const row = el('div', { class: 'chips', role: 'group', 'aria-label': 'Filtro' });
-  FILTER_LABELS.forEach(([id, name]) => {
-    const b = el('button', { type: 'button', class: 'chip', 'aria-pressed': String(state.filter === id) }, name);
+  const row = el('div', { class: 'ftiles', role: 'group', 'aria-label': 'Filtro' });
+  const pct = () => Math.round(state.filter.intensity * 100);
+  const range = el('input', { type: 'range', id: 's-filter', min: 0, max: 100, step: 1, value: pct(), 'aria-label': 'Intensidad del filtro' });
+  const out = el('output', { id: 'o-filter' }, `${pct()} %`);
+  const syncRange = () => {
+    range.disabled = state.filter.id === 'ninguno';
+    range.value = pct();
+    out.textContent = `${pct()} %`;
+  };
+  FILTERS.forEach((f) => {
+    const b = el('button', { type: 'button', class: 'ftile', 'aria-pressed': String(state.filter.id === f.id) });
+    const box = el('span', { class: 'fpv' });
+    const c = document.createElement('canvas');
+    c.dataset.filter = f.id;
+    sizeCanvas(c, 72, 72, state.format);
+    box.append(c);
+    b.append(box, el('span', { class: 'fnm' }, f.name));
     b.addEventListener('click', () => {
-      state = setOption(state, 'filter', id);
-      row.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-      schedulePreview();
+      state = setFilter(state, f.id);
+      row.querySelectorAll('.ftile').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      syncRange();
+      schedulePreview(false);
     });
     row.append(b);
   });
   g.append(row);
+  const ig = el('div', { class: 'group fgroup' });
+  const lab = el('label', { for: 's-filter' }, 'Intensidad');
+  lab.append(out);
+  range.addEventListener('input', () => {
+    state = setFilter(state, state.filter.id, Number(range.value) / 100);
+    out.textContent = `${pct()} %`;
+    schedulePreview(false);
+  });
+  ig.append(lab, range);
+  syncRange();
+  g.append(ig);
+  scheduleTiles();
   return g;
 }
 function stepAjustes() {

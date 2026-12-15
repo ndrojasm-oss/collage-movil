@@ -87,16 +87,101 @@ test('drawImage usa el recorte de fitCover (9 argumentos)', () => {
   assert.equal(ctx.calls.find((c) => c[0] === 'drawImage').length, 10);
 });
 
-test('filtros via ctx.filter, restaurado al terminar', () => {
-  const seen = [];
+// Contexto que registra cada asignación a ctx.filter y el filtro vigente en cada drawImage.
+function filterCtx() {
   const ctx = fakeCtx();
-  ctx.drawImage = function () { seen.push(this.filter); };
-  for (const [f, v] of [['ninguno', 'none'], ['calido', 'sepia(0.25) saturate(1.1)'],
-    ['mate', 'contrast(0.9) brightness(1.05) saturate(0.85)'], ['bn', 'grayscale(1)']]) {
-    seen.length = 0;
-    renderCollage(ctx, plain, [photo()], { ...base, filter: f });
-    assert.equal(seen[0], v);
+  let f = 'none';
+  ctx.assigned = [];
+  Object.defineProperty(ctx, 'filter', { get: () => f, set: (v) => { ctx.assigned.push(v); f = v; } });
+  const saved = []; // como un contexto real: save/restore guardan y recuperan el filtro
+  const save = ctx.save, restore = ctx.restore;
+  ctx.save = function () { saved.push(f); save.call(this); };
+  ctx.restore = function () { f = saved.pop(); restore.call(this); };
+  const draw = ctx.drawImage;
+  ctx.drawImage = function (...a) { draw.apply(this, a); this.calls[this.calls.length - 1].push({ filter: f }); };
+  return ctx;
+}
+function harness() {
+  const made = [];
+  const createCanvas = (w, h) => { const ctx = filterCtx(); const c = { width: w, height: h, size: [w, h], ctx, getContext: () => ctx }; made.push(c); return c; };
+  return { made, createCanvas };
+}
+const draws = (ctx) => ctx.calls.filter((c) => c[0] === 'drawImage');
+const balance = (ctx) => ctx.calls.reduce((n, c) => n + (c[0] === 'save') - (c[0] === 'restore'), 0);
+
+test('con filtro activo el collage completo (fondo, fotos y decoración) pasa por ctx.filter una sola vez', () => {
+  const { made, createCanvas } = harness();
+  const ctx = filterCtx();
+  const style = { ...plain, decor: [{ type: 'rule', x: 0.1, y: 0.5, w: 0.8 }] };
+  renderCollage(ctx, style, [photo(), photo()], { ...base, filter: { id: 'bn', intensity: 1 }, createCanvas });
+  assert.equal(made.length, 1);
+  assert.deepEqual(made[0].size, [1080, 1350]);
+  // el lienzo intermedio recibe fondo, fotos y decoración SIN filtro
+  assert.deepEqual(made[0].ctx.assigned, []);
+  assert.equal(draws(made[0].ctx).length, 2);
+  assert.ok(names(made[0].ctx).includes('fillRect'));
+  assert.ok(names(made[0].ctx).includes('lineTo') || names(made[0].ctx).includes('stroke') || names(made[0].ctx).includes('fillRect'));
+  // el lienzo final recibe una sola copia con el filtro puesto
+  assert.equal(draws(ctx).length, 1);
+  assert.equal(draws(ctx)[0][1], made[0]);
+  assert.equal(draws(ctx)[0].at(-1).filter, 'grayscale(1)');
+  assert.deepEqual(ctx.assigned.filter((v) => v !== 'none'), ['grayscale(1)']);
+  assert.equal(ctx.filter, 'none');
+  assert.equal(balance(ctx), 0);
+  assert.equal(balance(made[0].ctx), 0);
+});
+
+test('con ninguno o intensidad 0 no se asigna ctx.filter ni se crea otro lienzo', () => {
+  for (const filter of ['ninguno', { id: 'ninguno', intensity: 1 }, { id: 'bn', intensity: 0 }, undefined, { id: 'zzz', intensity: 1 }]) {
+    const { made, createCanvas } = harness();
+    const ctx = filterCtx();
+    renderCollage(ctx, plain, [photo(), photo()], { ...base, filter, createCanvas });
+    assert.deepEqual(ctx.assigned, [], JSON.stringify(filter));
+    assert.equal(made.length, 0);
+    assert.equal(draws(ctx).length, 2);
+    assert.equal(balance(ctx), 0);
   }
+});
+
+test('la exportación y la vista previa producen las mismas llamadas de filtro', () => {
+  const run = (preview) => {
+    const { made, createCanvas } = harness();
+    const ctx = filterCtx();
+    renderCollage(ctx, plain, [photo(), photo()], { ...base, filter: { id: 'calido', intensity: 0.6 }, preview, createCanvas });
+    return { assigned: ctx.assigned, inner: made[0].ctx.assigned, filtered: draws(ctx).map((c) => c.at(-1).filter) };
+  };
+  assert.deepEqual(run(true), run(false));
+  assert.equal(run(true).filtered.length, 1);
+});
+
+test('un filtro dado como cadena (formato antiguo) equivale a intensidad 1', () => {
+  const a = harness(), b = harness();
+  const ca = filterCtx(), cb = filterCtx();
+  renderCollage(ca, plain, [photo()], { ...base, filter: 'mate', createCanvas: a.createCanvas });
+  renderCollage(cb, plain, [photo()], { ...base, filter: { id: 'mate', intensity: 1 }, createCanvas: b.createCanvas });
+  assert.deepEqual(ca.assigned, cb.assigned);
+  assert.ok(ca.assigned.some((v) => v.includes('contrast(0.88)')));
+});
+
+test('los marcadores de la vista previa se dibujan después del filtro, sin teñirse', () => {
+  const { made, createCanvas } = harness();
+  const ctx = filterCtx();
+  renderCollage(ctx, plain, [photo(), null], { ...base, filter: { id: 'bn', intensity: 1 }, preview: true, createCanvas });
+  const fillsInner = names(made[0].ctx).filter((n) => n === 'fill').length;
+  assert.equal(fillsInner, 0, 'el lienzo filtrado no lleva marcadores');
+  const lastDraw = ctx.calls.findLastIndex((c) => c[0] === 'drawImage');
+  const lastFill = ctx.calls.findLastIndex((c) => c[0] === 'fill');
+  assert.ok(lastFill > lastDraw, 'el marcador va después de la copia filtrada');
+  assert.equal(ctx.filter, 'none');
+  assert.equal(balance(ctx), 0);
+});
+
+test('si el filtro falla al crear el lienzo, el collage se dibuja sin filtro y sin error', () => {
+  const ctx = filterCtx();
+  renderCollage(ctx, plain, [photo()], { ...base, filter: { id: 'bn', intensity: 1 }, createCanvas: () => { throw new Error('sin lienzo'); } });
+  assert.equal(draws(ctx).length, 1);
+  assert.deepEqual(ctx.assigned, []);
+  assert.equal(balance(ctx), 0);
 });
 
 test('el texto se dibuja solo si hay texto para el slot', () => {
