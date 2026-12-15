@@ -197,3 +197,20 @@
 - [ ] **Step 3:** Crear los estilos de diseño propio y publicar en la dirección HTTPS que elija el usuario (propuesta: GitHub Pages); fijar `indexUrl` en `app.js`.
 - [ ] **Step 4:** Ejecutar → PASA. Instalar la PWA en el móvil y comprobar que aparecen los estilos nuevos.
 - [ ] **Step 5:** Commit.
+
+### Task 12: Filtros del collage (añadido a petición del usuario; se ejecuta después de la Tarea 7)
+
+**Files:**
+- Create: `src/core/filters.js`
+- Modify: `src/ui/render.js` (filtro sobre el collage completo), `src/ui/app.js` y `src/ui/theme.css` (fila de filtros con vista previa y deslizador de intensidad)
+- Test: `test/filters.test.js`, `test/render.test.js`
+
+**Interfaces:**
+- Consumes: `renderCollage(ctx, style, photos, opts)` de la Tarea 5.
+- Produces: `FILTERS: { id: string, name: string, css: (k: number) => string }[]` con los ids `ninguno`, `calido`, `frio`, `mate`, `vintage`, `vivo`, `pelicula`, `dramatico`, `bn` (nombres en español); `filterCss(id: string, intensity: number): string`; `opts.filter` pasa a ser `{ id: string, intensity: number }` (intensidad 0..1, por defecto `{ id: 'ninguno', intensity: 1 }`).
+
+- [ ] **Step 1: Tests.** `filterCss con intensidad 0 devuelve 'none' para todos los filtros`, `filterCss('ninguno', 1) devuelve 'none'`, `filterCss('bn', 1) contiene 'grayscale(1)'`, `filterCss con id desconocido devuelve 'none'`, `filterCss limita la intensidad a 0..1 y trata NaN como 1`, `todos los filtros tienen nombre en español único`. En `render.test.js`: `con filtro activo el collage completo (fondo, fotos y decoración) pasa por ctx.filter`, `con ninguno no se asigna ctx.filter`, `la exportación y la vista previa producen las mismas llamadas de filtro`.
+- [ ] **Step 2:** `npm test` → FALLA.
+- [ ] **Step 3:** Implementar `filterCss` interpolando cada receta de `ctx.filter` según la intensidad; en `render.js` aplicar el filtro al resultado final (el fondo, las fotos y la decoración), no solo a cada foto, y mantener el formato antiguo de cadena aceptado como `{ id: cadena, intensity: 1 }`.
+- [ ] **Step 4:** `npm test` → PASA.
+- [ ] **Step 5:** Fila de filtros en el paso Ajustes con una miniatura de vista previa por filtro y un deslizador de intensidad; verificar a 412x915. Commit.
