@@ -3,6 +3,8 @@ import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto } from '../core/photos.js';
 import { renderCollage } from './render.js';
+import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
+import { samplePhoto, forgetSamples } from './sample.js';
 import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import {
@@ -19,6 +21,7 @@ import {
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
   formatSize, leftOutIndices, leftOutMessage, setFilter,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
+  setAutoPalette, setPalette, effectiveBackground, effectivePalette,
 } from './steps.js';
 
 const STYLES = ALL_STYLES; // búsqueda por id; las listas de collage usan BUILTIN_STYLES
@@ -87,7 +90,8 @@ function drawOpts(canvas) {
   return {
     width: canvas.width, height: canvas.height,
     gap: state.gap * k, radius: state.radius * k,
-    background: state.background || undefined,
+    background: effectiveBackground(state) || undefined,
+    palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text,
   };
 }
@@ -320,7 +324,19 @@ $('#tabs').addEventListener('click', (e) => {
   if (b && !b.disabled) go(goTo(state, Number(b.dataset.step)));
 });
 
+// Paleta automática: se recalcula solo si cambió el conjunto de fotos.
+let paletteKey = '';
+function syncPalette() {
+  if (!state.autoPalette) return;
+  const key = state.photos.map((p) => p.id).join(',');
+  if (key === paletteKey && state.palette) return;
+  paletteKey = key;
+  forgetSamples(state.photos.map((p) => p.id));
+  const colors = dominantColors(mergePixels(state.photos.map(samplePhoto)), 5);
+  state = setPalette(state, suggestPalette(colors));
+}
 function renderStep() {
+  syncPalette();
   clearTimeout(gestureTimer); gestureTimer = 0; dragOverlay = null;
   stage.innerHTML = '';
   [stepFotos, stepEstilo, stepAjustes, stepExportar][state.step - 1]();
@@ -451,11 +467,13 @@ function slider(label, key, min, max, unit) {
   return g;
 }
 function swatches() {
+  const auto = state.autoPalette;
   const g = el('div', { class: 'group' }, '<div class="lbl">Color de fondo</div>');
-  const row = el('div', { class: 'swatches' });
+  const row = el('div', { class: `swatches${auto ? ' is-off' : ''}` });
   const mk = (value, label, cls) => {
-    const b = el('button', { type: 'button', class: `swatch ${cls || ''}`, 'aria-label': label, 'aria-pressed': String(state.background === value) });
+    const b = el('button', { type: 'button', class: `swatch ${cls || ''}`, 'aria-label': label, 'aria-pressed': String(!auto && state.background === value) });
     if (value) b.style.background = value;
+    if (auto) b.disabled = true;
     b.addEventListener('click', () => {
       state = setOption(state, 'background', value);
       row.querySelectorAll('.swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
@@ -466,6 +484,32 @@ function swatches() {
   mk(null, 'Fondo del estilo', 'auto');
   BACKGROUNDS.forEach((c) => mk(c, `Fondo ${c}`));
   g.append(row);
+  if (auto) g.append(el('p', { class: 'note' }, 'Con la paleta automática activa se usa el fondo propuesto. Tu color manual se conserva.'));
+  return g;
+}
+function paletteGroup() {
+  const g = el('div', { class: 'group palette' });
+  const sw = el('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(state.autoPalette), id: 'auto-palette' },
+    '<span class="switch-lbl">Paleta automática</span><span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>');
+  sw.addEventListener('click', () => {
+    state = setAutoPalette(state, !state.autoPalette);
+    const top = stage.scrollTop;
+    renderStep();
+    stage.scrollTop = top;
+  });
+  g.append(sw, el('p', { class: 'note' }, 'Mira los colores de tus fotos y propone fondo, marco y texto a juego. Se calcula en tu móvil.'));
+  const p = effectivePalette(state);
+  if (p) {
+    const view = el('ul', { class: 'pal-view', 'aria-label': 'Paleta propuesta' });
+    [['Fondo', p.background], ['Marco', p.frame], ['Texto', p.text]].forEach(([name, c]) => {
+      const li = el('li');
+      const dot = el('span', { class: 'pal-dot' });
+      dot.style.background = c;
+      li.append(dot, el('span', { class: 'pal-name' }, `${name}<i>${c.toUpperCase()}</i>`));
+      view.append(li);
+    });
+    g.append(view);
+  }
   return g;
 }
 function textFields() {
@@ -553,6 +597,7 @@ function stepAjustes() {
   if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));
+  stage.append(paletteGroup());
   stage.append(swatches());
   stage.append(textFields());
   stage.append(filterRow());
