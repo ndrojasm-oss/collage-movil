@@ -9,6 +9,9 @@ export function validateStyle(style) {
   if (typeof style.id !== 'string' || !style.id) errors.push('falta id');
   if (typeof style.name !== 'string' || !style.name) errors.push('falta name');
   if (!isNum(style.version)) errors.push('falta version numérica');
+  if ('slides' in style && !(Number.isInteger(style.slides) && style.slides >= 2 && style.slides <= 4)) {
+    errors.push('slides debe ser un entero entre 2 y 4');
+  }
   if (!Array.isArray(style.cells) || style.cells.length < 1) {
     errors.push('se necesita al menos 1 celda');
   } else {

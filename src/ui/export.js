@@ -1,5 +1,6 @@
 // Exportación PNG y envío (Web Share o descarga). Sin estado.
 import { formatSize } from './steps.js';
+import { sliceRects } from '../core/carousel.js';
 
 const FALLBACK_FORMAT = '4:5';
 // Chrome Android puede cancelar la descarga de un PNG grande si se libera la URL pronto.
@@ -86,5 +87,60 @@ export async function exportAndShare(canvas, name, env = globalThis) {
 export async function exportAndSave(canvas, name, env = globalThis) {
   const blob = await toBlob(canvas);
   download(makeFile(blob, name, env), name, env);
+  return 'downloaded';
+}
+
+/* ---------- Carrusel panorámico ---------- */
+
+// "Collage 2026-12-15.png" -> ["Collage 2026-12-15 carrusel 1.png", ...]. Solo letras,
+// dígitos, espacios, punto, guion y guion bajo (lo demás pasa a "_").
+export function carouselFileNames(name, slides) {
+  const base = String(name || 'Collage').replace(/\.png$/i, '').replace(/[^A-Za-z0-9 ._-]/g, '_');
+  return Array.from({ length: slides }, (_, i) => `${base} carrusel ${i + 1}.png`);
+}
+
+function defaultCreateCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+// Corta la franja YA dibujada (con el filtro aplicado una sola vez) en láminas PNG, en
+// orden. Cada lámina copia su trozo con drawImage, sin tocar ctx.filter. El lienzo de
+// cada lámina se libera en cuanto tiene su imagen. `name` es el nombre base del archivo;
+// los nombres numerados los da carouselFileNames.
+export async function exportCarousel(canvas, slides, name, env = globalThis) {
+  const make = env.createCanvas || defaultCreateCanvas;
+  const blobs = [];
+  for (const r of sliceRects(slides, canvas.width, canvas.height)) {
+    const slice = make(r.w, r.h);
+    try {
+      const ctx = slice.getContext('2d');
+      if (!ctx) throw new ExportError(GENERIC_ERROR);
+      ctx.drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      blobs.push(await toBlob(slice));
+    } finally {
+      slice.width = 0; slice.height = 0;
+    }
+  }
+  return blobs;
+}
+
+async function carouselFiles(canvas, slides, name, env) {
+  const blobs = await exportCarousel(canvas, slides, name, env);
+  const names = carouselFileNames(name, slides);
+  return blobs.map((b, i) => makeFile(b, names[i], env));
+}
+
+// Comparte todas las láminas con UNA sola hoja de compartir (o las descarga numeradas).
+export async function exportCarouselAndShare(canvas, slides, name, env = globalThis) {
+  const files = await carouselFiles(canvas, slides, name, env);
+  return shareOrDownload(files, env, { title: 'Carrusel' });
+}
+
+// "Guardar en el móvil": descarga siempre las láminas, sin hoja de compartir.
+export async function exportCarouselAndSave(canvas, slides, name, env = globalThis) {
+  const files = await carouselFiles(canvas, slides, name, env);
+  files.forEach((f) => download(f, f.name, env));
   return 'downloaded';
 }
