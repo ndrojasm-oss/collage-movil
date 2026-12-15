@@ -1,5 +1,6 @@
 // Cableado del DOM: cuatro pasos (Fotos, Estilo, Ajustes, Exportar).
 import { BUILTIN_STYLES } from '../styles/builtin.js';
+import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto } from '../core/photos.js';
 import { renderCollage } from './render.js';
 import { computeCells } from '../core/style.js';
@@ -9,16 +10,20 @@ import {
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
 import { FILTERS } from '../core/filters.js';
-import { exportSize, exportFileName, exportAndShare, exportErrorMessage, ExportError, GENERIC_ERROR } from './export.js';
+import {
+  exportSize, exportFileName, exportAndShare, exportAndSave, exportCarouselAndShare, exportCarouselAndSave,
+  exportErrorMessage, ExportError, GENERIC_ERROR,
+} from './export.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
   formatSize, leftOutIndices, leftOutMessage, setFilter,
+  ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
 } from './steps.js';
 
-const STYLES = BUILTIN_STYLES;
+const STYLES = ALL_STYLES; // búsqueda por id; las listas de collage usan BUILTIN_STYLES
 const REF_WIDTH = 1080; // gap y esquinas se expresan sobre un lienzo de 1080 px de ancho
-let state = createState(STYLES);
+let state = createState(BUILTIN_STYLES);
 let nextId = 1;
 let loadError = '';
 let frame = 0;
@@ -44,6 +49,11 @@ const el = (tag, attrs = {}, html = '') => {
   return e;
 };
 const styleById = (id) => STYLES.find((s) => s.id === id) || STYLES[0];
+const isCarousel = () => state.mode === 'carrusel';
+// Ancho de referencia de gap y esquinas: una lámina (1080 px); la franja mide slides veces eso.
+const refWidth = () => REF_WIDTH * (isCarousel() ? state.slides : 1);
+// Formato del lienzo que se dibuja: la franja entera en carrusel ("12:5" para 3 láminas 4:5).
+const canvasFormat = () => (isCarousel() ? `${state.slides * 4}:5` : state.format);
 
 // Libera la memoria de los bitmaps de fotos que se descartan (quitar, reemplazar, vaciar).
 function releasePhotos(photos) {
@@ -73,7 +83,7 @@ function withPlaceholders(photos, count) {
 
 /* ---------- Dibujo ---------- */
 function drawOpts(canvas) {
-  const k = canvas.width / REF_WIDTH;
+  const k = canvas.width / refWidth();
   return {
     width: canvas.width, height: canvas.height,
     gap: state.gap * k, radius: state.radius * k,
@@ -103,9 +113,39 @@ function schedulePreview(refreshTiles = true) {
     const c = $('#preview');
     if (c) {
       paint(c, styleById(state.styleId), state.photos, { preview: true });
+      drawSeams(c);
       if (dragOverlay) drawDragOverlay(c);
     }
   });
+}
+
+/* ---------- Líneas de corte (solo vista previa, nunca se exportan) ---------- */
+// Se dibujan DESPUÉS de renderCollage, así que el filtro no las toca ni salen en el PNG.
+function drawSeams(canvas, { numbers = true } = {}) {
+  if (!isCarousel()) return;
+  const ctx = canvas.getContext('2d');
+  const rects = sliceRects(state.slides, canvas.width, canvas.height);
+  const unit = Math.max(1, canvas.height / 150);
+  ctx.save();
+  ctx.setLineDash([5 * unit, 4 * unit]);
+  rects.slice(1).forEach((r) => {
+    ctx.beginPath(); ctx.moveTo(r.x, 0); ctx.lineTo(r.x, canvas.height);
+    ctx.lineWidth = 3.2 * unit; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.stroke();
+    ctx.lineWidth = 1.4 * unit; ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  if (numbers) {
+    const rad = 9 * unit;
+    ctx.font = `600 ${Math.round(11 * unit)}px ${"'Inter', system-ui, sans-serif"}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    rects.forEach((r, i) => {
+      const cx = r.x + rad + 5 * unit, cy = rad + 5 * unit;
+      ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(30,31,34,0.82)'; ctx.fill();
+      ctx.fillStyle = '#EFEBE4'; ctx.fillText(String(i + 1), cx, cy + unit * 0.5);
+    });
+  }
+  ctx.restore();
 }
 
 /* ---------- Gestos del paso 3 ---------- */
@@ -113,7 +153,7 @@ let dragOverlay = null; // { from, to, x, y } en píxeles de lienzo mientras se 
 let gestureTimer = 0;
 
 function previewCells(canvas) {
-  const k = canvas.width / REF_WIDTH;
+  const k = canvas.width / refWidth();
   return computeCells(styleById(state.styleId), canvas.width, canvas.height, { gap: state.gap * k });
 }
 function drawDragOverlay(canvas) {
@@ -121,7 +161,7 @@ function drawDragOverlay(canvas) {
   const cells = previewCells(canvas);
   const { from, to, x, y } = dragOverlay;
   const lw = Math.max(2, canvas.width / 140);
-  const r = Math.max(0, state.radius * (canvas.width / REF_WIDTH));
+  const r = Math.max(0, state.radius * (canvas.width / refWidth()));
   const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
   ctx.save();
   if (cells[from]) { path(cells[from]); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); }
@@ -349,32 +389,51 @@ function stepFotos() {
 }
 
 /* ---------- Paso 2: Estilo ---------- */
-function stepEstilo() {
-  stage.append(el('p', { class: 'lead' }, 'Elige la forma del collage y el formato del lienzo.'));
-  const seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Formato' });
-  FORMATS.forEach((f) => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(state.format === f) }, f);
-    b.addEventListener('click', () => go(setFormat(state, f, STYLES)));
+function segmented(label, options, isOn, onPick, cls = '') {
+  const seg = el('div', { class: `seg ${cls}`.trim(), role: 'group', 'aria-label': label });
+  options.forEach(([value, text]) => {
+    const b = el('button', { type: 'button', 'aria-pressed': String(isOn(value)) }, text);
+    b.addEventListener('click', () => onPick(value));
     seg.append(b);
   });
-  stage.append(seg);
-
-  const ul = el('ul', { class: 'styles' });
-  STYLES.filter((s) => s.formats.includes(state.format)).forEach((s) => {
+  return seg;
+}
+function styleCards(list, format, cardW, cardH) {
+  const ul = el('ul', { class: `styles${isCarousel() ? ' one-col' : ''}` });
+  list.forEach((s) => {
     const li = el('li');
     const card = el('button', { type: 'button', class: 'style-card', 'aria-pressed': String(state.styleId === s.id) });
     const pv = el('div', { class: 'pv' });
     const c = document.createElement('canvas');
-    sizeCanvas(c, 150, 148, state.format);
+    sizeCanvas(c, cardW, cardH, format);
     paint(c, s, withPlaceholders(state.photos, s.cells.length), { preview: false });
+    drawSeams(c, { numbers: false });
     pv.append(c);
     card.append(pv);
     card.append(el('div', { class: 'nm' }, `<b>${s.name}</b><i>${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}</i>`));
-    card.addEventListener('click', () => go(setStyle(state, s.id, STYLES)));
+    card.addEventListener('click', () => go(isCarousel() ? setCarouselStyle(state, s.id) : setStyle(state, s.id, BUILTIN_STYLES)));
     li.append(card);
     ul.append(li);
   });
-  stage.append(ul);
+  return ul;
+}
+function stepEstilo() {
+  stage.append(segmented('Tipo de collage', [['collage', 'Collage'], ['carrusel', 'Carrusel']],
+    (v) => state.mode === v, (v) => go(setMode(state, v)), 'seg-2'));
+  if (!isCarousel()) {
+    stage.append(el('p', { class: 'lead' }, 'Elige la forma del collage y el formato del lienzo.'));
+    stage.append(segmented('Formato', FORMATS.map((f) => [f, f]), (f) => state.format === f,
+      (f) => go(setFormat(state, f, BUILTIN_STYLES))));
+    stage.append(styleCards(BUILTIN_STYLES.filter((s) => s.formats.includes(state.format)), state.format, 150, 148));
+  } else {
+    stage.append(el('p', { class: 'lead' }, 'Un solo collage largo que se corta en láminas. En Instagram parece una imagen continua al deslizar.'));
+    stage.append(segmented('Número de láminas', SLIDE_COUNTS.map((n) => [n, `${n} láminas`]),
+      (n) => state.slides === n, (n) => go(setSlides(state, n))));
+    const { w, h } = panoramaSize(state.slides);
+    stage.append(el('p', { class: 'note fixed-format' }, `Cada lámina es 4:5 (${w / state.slides} x ${h} px). Las líneas de puntos marcan los cortes.`));
+    const maxW = Math.min(window.innerWidth - 48 - 20, 560);
+    stage.append(styleCards(carouselStylesFor(state.slides), canvasFormat(), maxW, 150));
+  }
   const notice = leftOutNotice();
   if (notice) stage.append(notice);
 }
@@ -457,7 +516,7 @@ function filterRow() {
     const box = el('span', { class: 'fpv' });
     const c = document.createElement('canvas');
     c.dataset.filter = f.id;
-    sizeCanvas(c, 72, 72, state.format);
+    sizeCanvas(c, 72, 72, canvasFormat());
     box.append(c);
     b.append(box, el('span', { class: 'fnm' }, f.name));
     b.addEventListener('click', () => {
@@ -486,10 +545,12 @@ function filterRow() {
 function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
-  sizeCanvas(c, 340, Math.round(window.innerHeight * 0.36), state.format);
+  if (isCarousel()) sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.36), canvasFormat());
+  else sizeCanvas(c, 340, Math.round(window.innerHeight * 0.36), state.format);
   attachGestures(c);
   wrap.append(c);
   stage.append(wrap);
+  if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));
   stage.append(swatches());
@@ -504,47 +565,72 @@ function stepAjustes() {
 function stepExportar() {
   const card = el('div', { class: 'export-card' });
   const c = document.createElement('canvas');
-  sizeCanvas(c, 300, Math.round(window.innerHeight * 0.4), state.format);
+  if (isCarousel()) {
+    c.className = 'strip';
+    sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.4), canvasFormat());
+  } else {
+    sizeCanvas(c, 300, Math.round(window.innerHeight * 0.4), state.format);
+  }
   paint(c, styleById(state.styleId), state.photos, { preview: false });
+  drawSeams(c);
   card.append(c);
   const hasPhotos = state.photos.length > 0;
-  const btn = el('button', { type: 'button', class: 'btn btn-primary' }, 'Guardar');
-  if (!hasPhotos) btn.disabled = true;
-  card.append(btn);
-  const { w, h } = exportSize(state.format);
-  card.append(el('p', { class: 'note' }, `Se guarda como PNG de ${w} x ${h} px.`));
+  const share = el('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'share' }, 'Compartir');
+  const save = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'save' }, 'Guardar en el móvil');
+  if (!hasPhotos) { share.disabled = true; save.disabled = true; }
+  const actions = el('div', { class: 'export-actions' });
+  actions.append(share, save);
+  card.append(actions);
+  const note = isCarousel()
+    ? `Se guardan ${state.slides} imágenes PNG de ${panoramaSize(state.slides).w / state.slides} x ${panoramaSize(state.slides).h} px, numeradas en orden. Súbelas a Instagram en ese orden como un solo carrusel.`
+    : `Se guarda como PNG de ${exportSize(state.format).w} x ${exportSize(state.format).h} px.`;
+  card.append(el('p', { class: 'note' }, note));
+  card.append(el('p', { class: 'note', style: 'font-size:12px' }, 'Compartir abre el menú de tu móvil (Instagram, WhatsApp, etc.). Guardar deja el archivo en Descargas.'));
   const status = el('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, '');
   card.append(status);
-  btn.addEventListener('click', () => runExport(btn, status));
+  const buttons = [share, save];
+  share.addEventListener('click', () => runExport('share', buttons, share, status));
+  save.addEventListener('click', () => runExport('save', buttons, save, status));
   stage.append(card);
 }
 
-// Dibuja el collage a tamaño final en un lienzo nuevo (nunca el de la vista previa).
-async function runExport(btn, status) {
-  if (btn.disabled) return;
-  btn.disabled = true;
-  btn.textContent = 'Preparando…';
+const BUTTON_LABELS = { share: 'Compartir', save: 'Guardar en el móvil' };
+
+// Dibuja el collage (o toda la franja) a tamaño final en un lienzo nuevo, nunca el de la
+// vista previa. En carrusel la franja se dibuja y filtra UNA vez y luego se corta.
+async function runExport(action, buttons, pressed, status) {
+  if (buttons.some((b) => b.disabled)) return;
+  buttons.forEach((b) => { b.disabled = true; });
+  pressed.textContent = 'Preparando…';
   status.textContent = '';
   status.style.color = '';
+  const carousel = isCarousel();
+  const slides = state.slides;
   let big = null;
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
-    const { w, h } = exportSize(state.format);
+    const { w, h } = carousel ? panoramaSize(slides) : exportSize(state.format);
     big = document.createElement('canvas');
     big.width = w; big.height = h;
     if (!big.getContext('2d')) throw new ExportError(GENERIC_ERROR);
     paint(big, styleById(state.styleId), state.photos, { preview: false });
-    const result = await exportAndShare(big, exportFileName(new Date()));
-    if (result === 'shared') status.textContent = 'Listo, collage compartido';
+    const name = exportFileName(new Date());
+    let result;
+    if (carousel) result = await (action === 'share' ? exportCarouselAndShare : exportCarouselAndSave)(big, slides, name);
+    else result = await (action === 'share' ? exportAndShare : exportAndSave)(big, name);
+    const what = carousel ? 'carrusel' : 'collage';
+    if (result === 'shared') status.textContent = `Listo, ${what} compartido`;
     else if (result === 'downloaded-after-share-error') status.textContent = 'No pude abrir el menú de compartir; guardé la imagen en descargas.';
-    else if (result === 'downloaded') status.textContent = 'Listo, collage guardado en descargas';
+    else if (result === 'downloaded') {
+      status.textContent = carousel ? `Listo, ${slides} imágenes guardadas en descargas` : 'Listo, collage guardado en descargas';
+    }
   } catch (e) {
     status.textContent = exportErrorMessage(e);
     status.style.color = 'var(--acento)';
   } finally {
     if (big) { big.width = 0; big.height = 0; }
-    btn.disabled = state.photos.length === 0;
-    btn.textContent = 'Guardar';
+    buttons.forEach((b) => { b.disabled = state.photos.length === 0; });
+    pressed.textContent = BUTTON_LABELS[action];
   }
 }
 

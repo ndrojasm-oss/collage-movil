@@ -105,3 +105,97 @@ test('setFilter ignora ids inválidos y intensidades no numéricas', () => {
     assert.deepEqual(t.filter, { id: 'mate', intensity: bad === Infinity ? 1 : 0.3 });
   }
 });
+
+/* ---------- Carrusel: modo, láminas y estilo ---------- */
+import { setMode, setSlides, setCarouselStyle, carouselStylesFor, ALL_STYLES } from '../src/ui/steps.js';
+import { CAROUSEL_STYLES } from '../src/styles/carousel.js';
+
+const withPhotos = () => addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b'), ph('c')]);
+
+test('el estado inicial es collage normal con 3 láminas preparadas', () => {
+  const s = createState(BUILTIN_STYLES);
+  assert.equal(s.mode, 'collage');
+  assert.equal(s.slides, 3);
+});
+
+test('carouselStylesFor devuelve solo los estilos de ese número de láminas', () => {
+  for (const n of [2, 3, 4]) {
+    const l = carouselStylesFor(n);
+    assert.ok(l.length >= 2);
+    assert.ok(l.every((s) => s.slides === n));
+  }
+  assert.deepEqual(carouselStylesFor(7), []);
+});
+
+test('pasar a carrusel conserva fotos y orden, fija 4:5 y elige un estilo válido de esas láminas', () => {
+  const s = setMode(withPhotos(), 'carrusel');
+  assert.equal(s.mode, 'carrusel');
+  assert.equal(s.format, '4:5');
+  assert.deepEqual(s.photos.map((p) => p.id), ['a', 'b', 'c']);
+  const style = CAROUSEL_STYLES.find((c) => c.id === s.styleId);
+  assert.ok(style);
+  assert.equal(style.slides, s.slides);
+});
+
+test('cambiar el número de láminas conserva fotos y escoge un estilo de ese número', () => {
+  let s = setMode(withPhotos(), 'carrusel');
+  for (const n of [2, 4, 3]) {
+    s = setSlides(s, n);
+    assert.equal(s.slides, n);
+    assert.deepEqual(s.photos.map((p) => p.id), ['a', 'b', 'c']);
+    assert.equal(CAROUSEL_STYLES.find((c) => c.id === s.styleId).slides, n);
+    assert.equal(s.format, '4:5');
+  }
+});
+
+test('setSlides rechaza valores no válidos y, si el estilo ya sirve, lo conserva', () => {
+  let s = setMode(withPhotos(), 'carrusel');
+  assert.equal(setSlides(s, 5), s);
+  assert.equal(setSlides(s, 1), s);
+  assert.equal(setSlides(s, 2.5), s);
+  const second = carouselStylesFor(s.slides)[1];
+  s = setCarouselStyle(s, second.id);
+  assert.equal(setSlides(s, s.slides).styleId, second.id);
+});
+
+test('setCarouselStyle elige un estilo de carrusel; ignora ids que no lo son', () => {
+  let s = setMode(withPhotos(), 'carrusel');
+  const other = carouselStylesFor(s.slides)[1];
+  s = setCarouselStyle(s, other.id);
+  assert.equal(s.styleId, other.id);
+  assert.equal(setCarouselStyle(s, 'rejilla-4'), s);
+  assert.equal(setCarouselStyle(s, 'no-existe'), s);
+  assert.equal(setCarouselStyle(s, carouselStylesFor(s.slides === 2 ? 3 : 2)[0].id), s, 'otro número de láminas: sin cambios');
+});
+
+test('volver a collage restaura el estilo y formato de antes y conserva las fotos', () => {
+  let s = setFormat(withPhotos(), '1:1');
+  s = setStyle(s, 'rejilla-4');
+  const back1 = setMode(setMode(s, 'carrusel'), 'collage');
+  assert.equal(back1.mode, 'collage');
+  assert.equal(back1.styleId, 'rejilla-4');
+  assert.equal(back1.format, '1:1');
+  assert.deepEqual(back1.photos.map((p) => p.id), ['a', 'b', 'c']);
+});
+
+test('al salir del carrusel el estilo siempre es uno normal con su formato soportado', () => {
+  // estado que llega ya en carrusel sin copia guardada (p. ej. un estado reconstruido)
+  const s = { ...setMode(withPhotos(), 'carrusel'), saved: null };
+  const out = setMode(s, 'collage');
+  const style = BUILTIN_STYLES.find((b) => b.id === out.styleId);
+  assert.ok(style);
+  assert.ok(style.formats.includes(out.format));
+});
+
+test('setMode con el mismo modo o un modo desconocido no cambia nada', () => {
+  const s = withPhotos();
+  assert.equal(setMode(s, 'collage'), s);
+  assert.equal(setMode(s, 'otro'), s);
+});
+
+test('ALL_STYLES junta los incluidos y los de carrusel para buscar por id (fuera de aviso incluido)', () => {
+  assert.equal(ALL_STYLES.length, BUILTIN_STYLES.length + CAROUSEL_STYLES.length);
+  const s = setMode(addPhotos(createState(BUILTIN_STYLES), Array.from({ length: 12 }, (_, i) => ph(`f${i}`))), 'carrusel');
+  const n = CAROUSEL_STYLES.find((c) => c.id === s.styleId).cells.length;
+  assert.deepEqual(leftOutIndices(s, ALL_STYLES), Array.from({ length: 12 - n }, (_, i) => n + i + 1));
+});

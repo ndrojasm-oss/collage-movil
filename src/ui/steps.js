@@ -1,16 +1,24 @@
 // Estado puro del flujo de 4 pasos (sin DOM). Todas las funciones devuelven un
 // estado nuevo; nunca mutan el anterior.
 import { BUILTIN_STYLES } from '../styles/builtin.js';
+import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
+// Todos los estilos, para buscar por id (los de carrusel nunca salen en la lista de collages).
+export const ALL_STYLES = [...BUILTIN_STYLES, ...CAROUSEL_STYLES];
+export const SLIDE_COUNTS = [2, 3, 4];
+export const CAROUSEL_FORMAT = '4:5';
 export const BACKGROUNDS = ['#EFEBE4', '#E4DED3', '#1E1F22', '#2E3035', '#C8643C'];
 
 export function createState(styles = BUILTIN_STYLES) {
   const first = styles[0];
   return {
     step: 1,
+    mode: 'collage', // 'collage' | 'carrusel'
+    slides: 3,       // láminas del carrusel (2, 3 o 4)
+    saved: null,     // estilo y formato del collage mientras se usa el carrusel
     photos: [],
     styleId: first ? first.id : null,
     format: '9:16',
@@ -71,6 +79,48 @@ export function setFormat(state, format, styles = BUILTIN_STYLES) {
   if (current && current.formats.includes(format)) return { ...state, format };
   const alt = stylesForFormat(all, format)[0];
   return { ...state, format, styleId: alt ? alt.id : state.styleId };
+}
+
+export function carouselStylesFor(slides, styles = CAROUSEL_STYLES) {
+  return styles.filter((s) => s.slides === slides);
+}
+
+// Cambia entre collage normal y carrusel. Las fotos y su orden no se tocan. Al entrar
+// se recuerda el estilo y formato del collage para restaurarlos al salir.
+export function setMode(state, mode, builtin = BUILTIN_STYLES, carousel = CAROUSEL_STYLES) {
+  if (mode === state.mode || (mode !== 'collage' && mode !== 'carrusel')) return state;
+  if (mode === 'carrusel') {
+    const list = carouselStylesFor(state.slides, carousel);
+    if (!list.length) return state;
+    return {
+      ...state, mode, format: CAROUSEL_FORMAT, styleId: list[0].id,
+      saved: { styleId: state.styleId, format: state.format },
+    };
+  }
+  const prev = state.saved && builtin.find((s) => s.id === state.saved.styleId);
+  if (prev) {
+    const format = prev.formats.includes(state.saved.format) ? state.saved.format : prev.formats[0];
+    return { ...state, mode, styleId: prev.id, format, saved: null };
+  }
+  const first = builtin[0];
+  if (!first) return state;
+  return { ...state, mode, styleId: first.id, format: first.formats.includes('9:16') ? '9:16' : first.formats[0], saved: null };
+}
+
+// Número de láminas del carrusel. Si el estilo actual no es de ese número, pasa al primero que sí.
+export function setSlides(state, slides, carousel = CAROUSEL_STYLES) {
+  if (!SLIDE_COUNTS.includes(slides)) return state;
+  if (state.mode !== 'carrusel') return { ...state, slides };
+  const list = carouselStylesFor(slides, carousel);
+  if (!list.length) return state;
+  const keep = list.find((s) => s.id === state.styleId);
+  return { ...state, slides, styleId: (keep || list[0]).id };
+}
+
+// Estilo de carrusel (solo uno con el número de láminas elegido).
+export function setCarouselStyle(state, styleId, carousel = CAROUSEL_STYLES) {
+  const style = carouselStylesFor(state.slides, carousel).find((s) => s.id === styleId);
+  return style && state.mode === 'carrusel' ? { ...state, styleId } : state;
 }
 
 export function setOption(state, key, value) {

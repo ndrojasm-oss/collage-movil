@@ -46,7 +46,7 @@ export const CAROUSEL_STYLES = [
     cell(3, 1.45, 0.06, 0.45, 0.4),    // dentro de la lámina 2
     cell(3, 1.45, 0.47, 0.45, 0.4),    // dentro de la lámina 2
     cell(3, 1.9, 0.06, 1.0, 0.81),     // cruza el segundo corte
-  ], decor(3, 1.55, GRAFITO, 0.895)),
+  ], decor(3, 1.75, GRAFITO, 0.895)),
 
   // 4 láminas
   carousel('carrusel-4-secuencia', 'Secuencia', 4, GRAFITO, [

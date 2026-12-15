@@ -147,3 +147,13 @@ input[type="range"]:disabled { opacity: 0.35; }
 
 /* Gestos del paso 3: el lienzo gestiona sus toques; el resto de la página sigue desplazándose. */
 #preview { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+
+/* Carrusel */
+.seg.seg-2 { grid-template-columns: repeat(2, 1fr); }
+.styles.one-col { grid-template-columns: 1fr; }
+.styles.one-col .style-card .pv { height: 176px; }
+.fixed-format { margin: -8px 0 16px; }
+.strip-note { margin: 4px 0 0; text-align: center; }
+.export-card canvas.strip { max-width: 100%; }
+.export-actions { display: grid; gap: 10px; width: 100%; }
+.export-actions .btn { width: 100%; flex: none; }
