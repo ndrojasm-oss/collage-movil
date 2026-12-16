@@ -1,6 +1,6 @@
 // Logica del service worker, separada de sw.js para poder probarla en node.
 // Todas las rutas son relativas al alcance (scope) del worker: la app vive en un subdirectorio de GitHub Pages.
-export const SHELL_CACHE = 'collage-shell-v4';
+export const SHELL_CACHE = 'collage-shell-v5';
 export const PACKS_CACHE = 'collage-packs-v1';
 const SHELL_PREFIX = 'collage-shell-';
 
@@ -11,12 +11,25 @@ export const SHELL_FILES = [
   './manifest.webmanifest',
   './fonts/fraunces-latin-wght-normal.woff2',
   './fonts/inter-latin-wght-normal.woff2',
+  './fonts/allura-latin-400-normal.woff2',
+  './fonts/amatic-sc-latin-700-normal.woff2',
+  './fonts/bebas-neue-latin-400-normal.woff2',
+  './fonts/caveat-latin-600-normal.woff2',
+  './fonts/dancing-script-latin-600-normal.woff2',
+  './fonts/great-vibes-latin-400-normal.woff2',
+  './fonts/kaushan-script-latin-400-normal.woff2',
+  './fonts/pacifico-latin-400-normal.woff2',
+  './fonts/permanent-marker-latin-400-normal.woff2',
+  './fonts/playfair-italic-latin-500-italic.woff2',
+  './fonts/sacramento-latin-400-normal.woff2',
+  './fonts/satisfy-latin-400-normal.woff2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './src/core/carousel.js',
   './src/core/exifdate.js',
   './src/core/filters.js',
+  './src/core/fonts.js',
   './src/core/fit.js',
   './src/core/packs.js',
   './src/core/palette.js',
@@ -29,6 +42,7 @@ export const SHELL_FILES = [
   './src/ui/app.js',
   './src/ui/decor.js',
   './src/ui/export.js',
+  './src/ui/fonts.js',
   './src/ui/faces.js',
   './src/ui/gestures.js',
   './src/ui/pwa.js',

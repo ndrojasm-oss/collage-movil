@@ -10,6 +10,8 @@ import {
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
+import { ensureFonts } from './fonts.js';
+import { FONTS, isFontId, fontFamily } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
 import { samplePhoto, forgetSamples, retainSamples } from './sample.js';
 import { computeCells } from '../core/style.js';
@@ -26,7 +28,7 @@ import {
 } from './export.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
-  addPhotos, takePhoto, setStyle, setFormat, setOption, setText,
+  addPhotos, takePhoto, setStyle, setFormat, setOption, setText, setFont,
   formatSize, leftOutIndices, leftOutMessage, setFilter,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
@@ -109,9 +111,24 @@ function drawOpts(canvas) {
     gap: state.gap * k, radius: state.radius * k,
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
-    filter: state.filter, text: state.text,
+    filter: state.filter, text: state.text, fonts: state.fonts,
     caption: isCarousel() ? '' : captionText(state, allStyles()),
   };
+}
+// Letras incluidas que el collage actual puede usar: las elegidas y las de los textos del estilo.
+function fontsInUse() {
+  const ids = [state.fonts && state.fonts.title, state.fonts && state.fonts.subtitle];
+  const style = styleById(state.styleId);
+  for (const d of (style && Array.isArray(style.decor) ? style.decor : [])) if (d && d.type === 'text') ids.push(d.font);
+  return ids.filter(isFontId);
+}
+// Si alguna letra aún no ha cargado, la pide y repinta la vista previa al terminar (sin bucles).
+let fontWait = null;
+function repaintWhenFontsLoad() {
+  const ids = fontsInUse();
+  if (!ids.length || fontWait === ids.join()) return;
+  fontWait = ids.join();
+  ensureFonts(ids).then(() => { schedulePreview(false); });
 }
 function sizeCanvas(canvas, cssMaxW, cssMaxH, format) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -134,6 +151,7 @@ function schedulePreview(refreshTiles = true) {
     frame = 0;
     const c = $('#preview');
     if (c) {
+      repaintWhenFontsLoad();
       paint(c, styleById(state.styleId), state.photos, { preview: true });
       drawSeams(c);
       if (dragOverlay) drawDragOverlay(c);
@@ -574,6 +592,31 @@ function textFields() {
   g.append(el('p', { class: 'note' }, 'Se muestra solo en los estilos que tienen hueco para texto.'));
   return g;
 }
+function fontPicker(slot, label) {
+  const g = el('div', { class: 'group font-picker', role: 'group', 'aria-label': label, 'data-font-slot': slot },
+    `<div class="lbl">${label}</div>`);
+  const grid = el('div', { class: 'font-grid' });
+  const cur = state.fonts && state.fonts[slot] ? state.fonts[slot] : null;
+  const mk = (id, text, cls) => {
+    const b = el('button', { type: 'button', class: `font-opt ${cls || ''}`, 'data-font': id || '', 'aria-pressed': String(cur === id) }, text);
+    if (id) b.style.fontFamily = fontFamily(id);
+    b.addEventListener('click', () => {
+      state = setFont(state, slot, id);
+      grid.querySelectorAll('.font-opt').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      schedulePreview(false);
+    });
+    grid.append(b);
+  };
+  mk(null, 'La del estilo', 'font-opt-style');
+  FONTS.forEach((f) => mk(f.id, f.label));
+  g.append(grid);
+  return g;
+}
+function fontPickers() {
+  const g = el('div', { class: 'group-set' });
+  g.append(fontPicker('title', 'Letra del título'), fontPicker('subtitle', 'Letra del subtítulo'));
+  return g;
+}
 function captionGroup() {
   const on = state.caption.enabled;
   const g = el('div', { class: 'group' });
@@ -720,6 +763,7 @@ function stepAjustes() {
   stage.append(paletteGroup());
   stage.append(swatches());
   stage.append(textFields());
+  stage.append(fontPickers());
   if (!isCarousel()) stage.append(captionGroup());
   stage.append(filterRow());
   const notice = leftOutNotice();
@@ -778,6 +822,7 @@ async function runExport(action, buttons, pressed, status) {
   let big = null;
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
+    await ensureFonts(fontsInUse()); // nunca se exporta con la letra de reserva (con tope de tiempo)
     const { w, h } = carousel ? panoramaSize(slides) : exportSize(state.format);
     big = document.createElement('canvas');
     big.width = w; big.height = h;

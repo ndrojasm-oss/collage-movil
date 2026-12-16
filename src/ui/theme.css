@@ -10,6 +10,68 @@
   font-weight: 100 900; font-style: normal; font-display: swap;
 }
 
+/* Letras incluidas para el título y el subtítulo (ver fonts/LICENSES.md) */
+@font-face {
+  font-family: 'Great Vibes';
+  src: url('../../fonts/great-vibes-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Allura';
+  src: url('../../fonts/allura-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Sacramento';
+  src: url('../../fonts/sacramento-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Dancing Script';
+  src: url('../../fonts/dancing-script-latin-600-normal.woff2') format('woff2');
+  font-weight: 600; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Satisfy';
+  src: url('../../fonts/satisfy-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Pacifico';
+  src: url('../../fonts/pacifico-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Kaushan Script';
+  src: url('../../fonts/kaushan-script-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Permanent Marker';
+  src: url('../../fonts/permanent-marker-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Caveat';
+  src: url('../../fonts/caveat-latin-600-normal.woff2') format('woff2');
+  font-weight: 600; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Amatic SC';
+  src: url('../../fonts/amatic-sc-latin-700-normal.woff2') format('woff2');
+  font-weight: 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: 'Playfair Display';
+  src: url('../../fonts/playfair-italic-latin-500-italic.woff2') format('woff2');
+  font-weight: 500; font-style: italic; font-display: swap;
+}
+@font-face {
+  font-family: 'Bebas Neue';
+  src: url('../../fonts/bebas-neue-latin-400-normal.woff2') format('woff2');
+  font-weight: 400; font-style: normal; font-display: swap;
+}
+
 :root {
   --grafito: #1E1F22;
   --grafito-2: #26272B;
@@ -108,6 +170,10 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 26p
 .swatch[aria-pressed="true"]::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--acento); }
 .swatch.auto { background: conic-gradient(var(--hueso) 0 50%, var(--grafito-3) 0); }
 .field { width: 100%; min-height: 48px; padding: 0 14px; border-radius: var(--r-m); border: 1px solid var(--linea); background: var(--grafito-2); }
+.font-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.font-opt { min-height: 48px; padding: 4px 6px; border-radius: var(--r-m); border: 1px solid var(--linea); background: var(--grafito-2); color: var(--hueso); font-size: 20px; line-height: 1.1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-opt.font-opt-style { grid-column: 1 / -1; font-family: var(--sans); font-size: 14px; font-weight: 500; }
+.font-opt[aria-pressed="true"] { border-color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
 .field + .field { margin-top: 10px; }
 .field::placeholder { color: var(--hueso-3); }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
