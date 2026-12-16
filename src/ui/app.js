@@ -6,7 +6,7 @@ import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
-  ProjectStoreError, createSaveQueue, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, releaseWhenSaved, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
@@ -1026,7 +1026,8 @@ const autosaveNow = () => { if (!inProjects || state.photos.length) autosaver.ru
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosaveNow(); });
 window.addEventListener('pagehide', autosaveNow);
 $('#btn-projects').addEventListener('click', () => (inProjects ? leaveProjects() : showProjects()));
-window.addEventListener('pagehide', (e) => { if (!e.persisted) releasePhotos(state.photos); });
+// Los bitmaps se cierran al descargar la página, pero no antes de que termine un guardado que aún los necesita.
+window.addEventListener('pagehide', (e) => { if (!e.persisted) { const photos = state.photos; releaseWhenSaved(saveQueue, () => releasePhotos(photos)); } });
 
 /* ---------- Arranque ---------- */
 renderChrome();

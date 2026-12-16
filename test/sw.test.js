@@ -58,21 +58,21 @@ test('el service worker precachea todos los archivos de la lista del shell', () 
   assert.ok(!listed.some((f) => /^(test|docs|\.superpowers|node_modules|scripts)\//.test(f) || f === 'package.json'));
 });
 
-test('la instalación precachea la lista completa en collage-shell-v3', async () => {
-  assert.equal(SHELL_CACHE, 'collage-shell-v3');
+test('la instalación precachea la lista completa en collage-shell-v4', async () => {
+  assert.equal(SHELL_CACHE, 'collage-shell-v4');
   const caches = fakeCaches();
   const w = createWorker({ caches, fetch: async () => { throw new Error('offline'); }, scope: SCOPE });
   await w.install();
-  const m = caches.stores.get('collage-shell-v3');
+  const m = caches.stores.get('collage-shell-v4');
   assert.equal(m.size, SHELL_FILES.length);
 });
 
 test('al activar borra cachés collage-shell antiguas y respeta las demás', async () => {
   const caches = fakeCaches();
-  await caches.open('collage-shell-v0'); await caches.open('collage-shell-v3');
+  await caches.open('collage-shell-v0'); await caches.open('collage-shell-v4');
   await caches.open(PACKS_CACHE); await caches.open('otra-cosa');
   await createWorker({ caches, fetch: async () => {}, scope: SCOPE }).activate();
-  assert.deepEqual([...caches.stores.keys()].sort(), ['collage-packs-v1', 'collage-shell-v3', 'otra-cosa']);
+  assert.deepEqual([...caches.stores.keys()].sort(), ['collage-packs-v1', 'collage-shell-v4', 'otra-cosa']);
 });
 
 test('routeFor clasifica shell, packs y otros', () => {

@@ -446,3 +446,33 @@ test('persist se pide una sola vez, solo si existe, y un fallo se ignora', async
   await assert.doesNotReject(createPersistRequester(() => ({ persist: async () => { throw new Error('no'); } }))());
   await assert.doesNotReject(createPersistRequester(() => { throw new Error('no'); })());
 });
+
+import { releaseWhenSaved } from '../src/core/projects.js';
+
+test('pagehide: no se liberan las fotos mientras un guardado en curso o encolado las necesita, y se liberan al terminar', async () => {
+  const q = createSaveQueue();
+  const log = [];
+  const gate = deferred();
+  const s1 = q.save(null, async () => { log.push('guardar 1: empieza'); await gate.promise; log.push('guardar 1: termina'); });
+  const s2 = q.save(null, async () => { log.push('guardar 2'); });
+  const done = releaseWhenSaved(q, () => log.push('liberar'));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(log, ['guardar 1: empieza'], 'no libera con el guardado en curso');
+  gate.resolve();
+  await Promise.all([s1, s2, done]);
+  assert.deepEqual(log, ['guardar 1: empieza', 'guardar 1: termina', 'guardar 2', 'liberar']);
+});
+
+test('pagehide: sin guardado pendiente se liberan las fotos de inmediato; un guardado fallido no impide liberar', async () => {
+  const q = createSaveQueue();
+  let released = 0;
+  releaseWhenSaved(q, () => { released++; });
+  assert.equal(released, 1, 'síncrono si la cola está libre');
+  const bad = q.save(null, async () => { throw new Error('cuota'); });
+  const done = releaseWhenSaved(q, () => { released++; });
+  assert.equal(released, 1);
+  await assert.rejects(bad, /cuota/);
+  await done;
+  assert.equal(released, 2);
+  assert.equal(q.pending(), 0);
+});

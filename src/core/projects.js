@@ -186,13 +186,19 @@ export async function decodeProjectPhotos(stored, metaById, decode) {
  */
 export function createSaveQueue() {
   let chain = Promise.resolve();
+  let pending = 0;
   const deleted = new Set();
   const enqueue = (task) => {
+    pending++;
     const p = chain.then(task, task);
-    chain = p.catch(() => {});
+    chain = p.catch(() => {}).then(() => { pending--; });
     return p;
   };
   return {
+    /** Tareas en curso o encoladas. */
+    pending: () => pending,
+    /** Resuelve (nunca rechaza) cuando se vacía la cola, incluidas las tareas encoladas mientras tanto. */
+    async idle() { while (pending > 0) await chain; },
     save(ownerId, work) {
       // Se decide al encolar: un guardado anterior al borrado se completa antes (la cola es en orden).
       if (ownerId != null && deleted.has(ownerId)) return enqueue(() => undefined);
@@ -203,6 +209,15 @@ export function createSaveQueue() {
       return enqueue(doRemove).catch((e) => { deleted.delete(id); throw e; });
     },
   };
+}
+
+/**
+ * Al descargar la página (pagehide) hay que cerrar los bitmaps de las fotos, pero un guardado en curso
+ * o encolado aún los necesita para codificarlas: se libera al vaciarse la cola, o ya si no hay nada pendiente.
+ */
+export function releaseWhenSaved(queue, release) {
+  if (queue.pending() === 0) { release(); return Promise.resolve(); }
+  return queue.idle().then(release);
 }
 
 /* ---------- Almacén ---------- */
