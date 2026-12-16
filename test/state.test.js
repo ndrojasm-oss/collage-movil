@@ -628,3 +628,15 @@ test('Corte inteligente y su Deshacer conservan el giro', () => {
   assert.deepEqual(u.photos[0].view, { zoom: 1.5, panX: 0.2, panY: 0, rotate: 25 });
   assert.equal(u.photos[1].view.rotate, -90);
 });
+
+import { setCollageScale } from '../src/ui/steps.js';
+test('collageScale: por defecto 0 y setCollageScale lo limita a 0..1', () => {
+  const s = createState(BUILTIN_STYLES);
+  assert.equal(s.collageScale, 0);
+  assert.equal(setCollageScale(s, 0.4).collageScale, 0.4);
+  assert.equal(setCollageScale(s, 7).collageScale, 1);
+  assert.equal(setCollageScale(s, -2).collageScale, 0);
+  assert.equal(setCollageScale(s, 'x'), s);
+  assert.equal(setCollageScale(s, NaN), s);
+  assert.equal(setCollageScale(setCollageScale(s, 0.5), 0.5).collageScale, 0.5);
+});

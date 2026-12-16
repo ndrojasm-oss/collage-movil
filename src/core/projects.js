@@ -48,6 +48,7 @@ export function serializeState(state) {
     format: s.format,
     gap: s.gap,
     radius: s.radius,
+    collageScale: typeof s.collageScale === 'number' && Number.isFinite(s.collageScale) ? Math.min(1, Math.max(0, s.collageScale)) : 0,
     background: s.background ?? null,
     autoPalette: !!s.autoPalette,
     filter: s.filter ? { id: s.filter.id, intensity: s.filter.intensity } : undefined,
@@ -108,6 +109,7 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
 
   state.gap = num(d.gap, 0, 40, base.gap);
   state.radius = num(d.radius, 0, 48, base.radius);
+  state.collageScale = typeof d.collageScale === 'number' && Number.isFinite(d.collageScale) ? Math.min(1, Math.max(0, d.collageScale)) : 0;
   state.background = typeof d.background === 'string' && /^#[0-9a-f]{3,8}$/i.test(d.background) ? d.background : null;
   state.autoPalette = d.autoPalette === true;
   state.palette = null; // se recalcula de las fotos

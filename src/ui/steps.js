@@ -38,6 +38,7 @@ export function createState(styles = BUILTIN_STYLES) {
     format: '9:16',
     gap: 12,
     radius: 12,
+    collageScale: 0,  // tamaño del collage: 0 = con margen (como siempre) .. 1 = sin margen
     background: null, // null = fondo propio del estilo
     autoPalette: false, // proponer fondo, marco y texto según las fotos
     palette: null,      // { background, frame, text } calculada de las fotos
@@ -228,6 +229,13 @@ export function setSlides(state, slides, carousel = CAROUSEL_STYLES) {
 export function setCarouselStyle(state, styleId, carousel = CAROUSEL_STYLES) {
   const style = carouselStylesFor(state.slides, carousel).find((s) => s.id === styleId);
   return style && state.mode === 'carrusel' ? { ...state, styleId } : state;
+}
+
+// Tamaño del collage (0 = con margen, 1 = sin margen). No numérico -> sin cambios; el resto se limita a 0..1.
+export function setCollageScale(state, value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return state;
+  const collageScale = Math.min(1, Math.max(0, value));
+  return state.collageScale === collageScale ? state : { ...state, collageScale };
 }
 
 export function setOption(state, key, value) {

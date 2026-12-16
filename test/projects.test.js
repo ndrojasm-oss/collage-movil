@@ -622,3 +622,16 @@ test('projects guarda y restaura rotate; proyecto antiguo → 0', () => {
   assert.equal(odd.photos[0].view.rotate, 180);
   assert.deepEqual(odd.photos[1].view, { zoom: 2, panX: 0, panY: 0 });
 });
+
+test('projects guarda collageScale; antiguo o malformado -> 0', () => {
+  let s = createState(BUILTIN_STYLES);
+  s = { ...s, collageScale: 0.6 };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.equal(data.collageScale, 0.6);
+  assert.equal(restoreState(data, []).collageScale, 0.6);
+  const old = { ...data }; delete old.collageScale;
+  assert.equal(restoreState(old, []).collageScale, 0);
+  for (const bad of ['mucho', -1, null, NaN, {}]) assert.equal(restoreState({ ...data, collageScale: bad }, []).collageScale, 0);
+  assert.equal(restoreState({ ...data, collageScale: 9 }, []).collageScale, 1);
+  assert.equal(serializeState({ ...s, collageScale: undefined }).collageScale, 0);
+});
