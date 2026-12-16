@@ -1,6 +1,6 @@
 // Exportación PNG y envío (Web Share o descarga). Sin estado.
 import { formatSize } from './steps.js';
-import { sliceRects } from '../core/carousel.js';
+import { sliceRects, panoramaSize } from '../core/carousel.js';
 import { frameLayout } from '../core/frames.js';
 
 const FALLBACK_FORMAT = '4:5';
@@ -152,21 +152,32 @@ export function renderFramed(frameId, w, h, paintInner, env = globalThis) {
   }
 }
 
-// Vista previa del carrusel enmarcado: pinta la franja entera en un lienzo temporal y copia cada
-// lámina, encogida, dentro de su propio marco (igual que al exportar).
+// Tamaño de la franja que hay que pintar. Sin marco es la franja entera (slides x 1080 por 1350);
+// con marco, slides x interior: cada lámina se corta de ahí y se copia 1:1 dentro de su marco,
+// así el collage se maqueta al tamaño real del interior y nunca se estira.
+export function carouselStripSize(slides, frameId) {
+  const full = panoramaSize(slides);
+  const { inner, layers } = frameLayout(frameId, full.w / slides, full.h);
+  return layers.length ? { w: slides * inner.w, h: inner.h } : full;
+}
+
+// Vista previa del carrusel enmarcado: pinta la franja (al tamaño de los interiores) en un lienzo
+// temporal y copia cada lámina, sin escalar, dentro de su propio marco.
 export function paintFramedStrip(canvas, frameId, slides, paintStrip, env = globalThis) {
   if (!frameLayout(frameId, 2, 2).layers.length) { paintStrip(canvas); return canvas; }
   const make = env.createCanvas || defaultCreateCanvas;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new ExportError(GENERIC_ERROR);
-  const tmp = make(canvas.width, canvas.height);
+  const rects = sliceRects(slides, canvas.width, canvas.height);
+  const iw = frameLayout(frameId, rects[0].w, rects[0].h).inner;
+  const tmp = make(slides * iw.w, iw.h);
   try {
     paintStrip(tmp);
-    for (const r of sliceRects(slides, canvas.width, canvas.height)) {
+    rects.forEach((r, i) => {
       const { inner, layers } = frameLayout(frameId, r.w, r.h);
       drawFrameLayers(ctx, layers, r.x, r.y);
-      ctx.drawImage(tmp, r.x, r.y, r.w, r.h, r.x + inner.x, r.y + inner.y, inner.w, inner.h);
-    }
+      ctx.drawImage(tmp, i * iw.w, 0, iw.w, iw.h, r.x + inner.x, r.y + inner.y, iw.w, iw.h);
+    });
   } finally {
     freeCanvas(tmp);
   }
@@ -179,28 +190,24 @@ export function paintFramedStrip(canvas, frameId, slides, paintStrip, env = glob
 // los nombres numerados los da carouselFileNames.
 export async function exportCarousel(canvas, slides, name, env = globalThis, { frame = 'none' } = {}) {
   const make = env.createCanvas || defaultCreateCanvas;
+  const slide = panoramaSize(1);
+  const { inner, layers } = frameLayout(frame, slide.w, slide.h);
   const blobs = [];
+  // Con marco la franja ya viene al tamaño de los interiores (ver carouselStripSize).
   for (const r of sliceRects(slides, canvas.width, canvas.height)) {
-    const slice = make(r.w, r.h);
-    let framed = null;
+    const out = layers.length ? make(slide.w, slide.h) : make(r.w, r.h);
     try {
-      const ctx = slice.getContext('2d');
+      const ctx = out.getContext('2d');
       if (!ctx) throw new ExportError(GENERIC_ERROR);
-      ctx.drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-      let target = slice;
-      const { inner, layers } = frameLayout(frame, r.w, r.h);
       if (layers.length) {
-        // Cada lámina lleva su marco: el trozo ya cortado se encoge dentro del interior.
-        framed = make(r.w, r.h);
-        const fctx = framed.getContext('2d');
-        if (!fctx) throw new ExportError(GENERIC_ERROR);
-        drawFrameLayers(fctx, layers);
-        fctx.drawImage(slice, 0, 0, r.w, r.h, inner.x, inner.y, inner.w, inner.h);
-        target = framed;
+        drawFrameLayers(ctx, layers);
+        ctx.drawImage(canvas, r.x, r.y, r.w, r.h, inner.x, inner.y, r.w, r.h);
+      } else {
+        ctx.drawImage(canvas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
       }
-      blobs.push(await toBlob(target));
+      blobs.push(await toBlob(out));
     } finally {
-      freeCanvas(slice); freeCanvas(framed);
+      freeCanvas(out);
     }
   }
   return blobs;

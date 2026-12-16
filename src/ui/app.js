@@ -29,7 +29,7 @@ import { FILTERS } from '../core/filters.js';
 import { FRAMES, frameLayout } from '../core/frames.js';
 import {
   exportSize, exportFileName, exportAndShare, exportAndSave, exportCarouselAndShare, exportCarouselAndSave,
-  renderFramed, paintFramed, paintFramedStrip,
+  renderFramed, paintFramed, paintFramedStrip, carouselStripSize,
   exportErrorMessage, ExportError, GENERIC_ERROR,
 } from './export.js';
 import {
@@ -947,7 +947,7 @@ function paintExportPreview(c) {
 function frameThumb(id) {
   const c = document.createElement('canvas');
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = 44, h = 56;
+  const w = 30, h = 38;
   c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
   c.style.width = `${w}px`; c.style.height = `${h}px`;
   const g = c.getContext('2d');
@@ -982,9 +982,9 @@ function stepExportar() {
   const c = document.createElement('canvas');
   if (isCarousel()) {
     c.className = 'strip';
-    sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.4), canvasFormat());
+    sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.26), canvasFormat());
   } else {
-    sizeCanvas(c, 300, Math.round(window.innerHeight * 0.4), state.format);
+    sizeCanvas(c, 300, Math.round(window.innerHeight * 0.24), state.format);
   }
   paintExportPreview(c);
   card.append(c);
@@ -1028,7 +1028,7 @@ async function runExport(action, buttons, pressed, status) {
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
     await ensureFonts(fontsInUse()); // nunca se exporta con la letra de reserva (con tope de tiempo)
-    const { w, h } = carousel ? panoramaSize(slides) : exportSize(state.format);
+    const { w, h } = carousel ? carouselStripSize(slides, state.exportFrame) : exportSize(state.format);
     const style = styleById(state.styleId);
     const inner = (cv) => paint(cv, style, state.photos, { preview: false });
     // Collage: el marco se dibuja en el lienzo final y el collage entra escalado en su interior (mismo tamaño de archivo).
