@@ -6,6 +6,7 @@ import { isFilterId, clampIntensity } from '../core/filters.js';
 import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
 import { isFontId } from '../core/fonts.js';
+import { isFrameId } from '../core/frames.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -35,6 +36,7 @@ export function createState(styles = BUILTIN_STYLES) {
     text: { title: '', subtitle: '' },
     fonts: {},          // letra elegida por ranura ({ title?, subtitle? }); vacío = la del estilo
     caption: { enabled: false, place: '' }, // pie con fecha y lugar (opcional)
+    exportFrame: 'none', // marco al exportar (core/frames.js); no afecta a la vista de Ajustes
     overlays: [],       // sellos: imágenes encima del collage (no son fotos; ver core/overlays.js)
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
@@ -170,6 +172,11 @@ export function setFilter(state, id, intensity) {
   const current = state.filter && Number.isFinite(state.filter.intensity) ? state.filter.intensity : 1;
   const k = typeof intensity === 'number' && !Number.isNaN(intensity) ? clampIntensity(intensity) : current;
   return { ...state, filter: { id, intensity: k } };
+}
+
+// Marco al exportar: un id desconocido no cambia nada.
+export function setExportFrame(state, id) {
+  return isFrameId(id) ? { ...state, exportFrame: id } : state;
 }
 
 export function setText(state, slot, value) {

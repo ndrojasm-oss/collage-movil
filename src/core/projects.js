@@ -5,6 +5,7 @@ import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from './filters.js';
 import { clampView } from './fit.js';
 import { isFontId } from './fonts.js';
+import { isFrameId } from './frames.js';
 import { MAX_OVERLAYS, clampUnit, clampScale, clampOpacity } from './overlays.js';
 import {
   createState, FONT_SLOTS, FORMATS, SLIDE_COUNTS, CAROUSEL_FORMAT, stylesForFormat, carouselStylesFor,
@@ -48,6 +49,7 @@ export function serializeState(state) {
     text: s.text ? { title: s.text.title, subtitle: s.text.subtitle } : undefined,
     fonts: s.fonts ? { ...s.fonts } : {},
     backdropPhotoId: s.backdropPhotoId ?? null,
+    exportFrame: isFrameId(s.exportFrame) ? s.exportFrame : 'none',
     caption: s.caption ? { enabled: !!s.caption.enabled, place: s.caption.place } : undefined,
     overlays: (Array.isArray(s.overlays) ? s.overlays : []).map((o) => ({
       id: o.id, width: o.width, height: o.height, x: o.x, y: o.y, scale: o.scale, opacity: o.opacity,
@@ -136,6 +138,7 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
   }
   for (const o of ovById.values()) ovOut.push({ ...o, x: 0.5, y: 0.5, scale: 0.35, opacity: 1 }); // sin datos: valores por defecto
   state.overlays = ovOut.slice(0, MAX_OVERLAYS);
+  state.exportFrame = isFrameId(d.exportFrame) ? d.exportFrame : 'none';
   state.backdropPhotoId = typeof d.backdropPhotoId === 'string' && out.some((p) => p.id === d.backdropPhotoId) ? d.backdropPhotoId : null;
   return state;
 }
