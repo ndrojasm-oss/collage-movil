@@ -1,5 +1,7 @@
 // Cableado del DOM: cuatro pasos (Fotos, Estilo, Ajustes, Exportar).
 import { BUILTIN_STYLES } from '../styles/builtin.js';
+import { CAROUSEL_STYLES } from '../styles/carousel.js';
+import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
@@ -32,7 +34,15 @@ import {
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
-const STYLES = ALL_STYLES; // búsqueda por id; las listas de collage usan BUILTIN_STYLES
+// Estilos de packs descargables ya instalados (solo datos validados). Las listas de collage y de carrusel
+// añaden los instalados a los incluidos; la búsqueda por id usa todos.
+let installed = { collage: [], carousel: [] };
+const collageStyles = () => [...BUILTIN_STYLES, ...installed.collage];
+const carouselList = () => [...CAROUSEL_STYLES, ...installed.carousel];
+const allStyles = () => [...ALL_STYLES, ...installed.collage, ...installed.carousel];
+const isInstalledId = (id) => installed.collage.some((s) => s.id === id) || installed.carousel.some((s) => s.id === id);
+let styleTab = 'incluidos'; // 'incluidos' | 'nuevos' en el paso Estilo
+let newStylesCount = 0;     // estilos añadidos en la última sincronización (aviso discreto)
 const REF_WIDTH = 1080; // gap y esquinas se expresan sobre un lienzo de 1080 px de ancho
 let state = createState(BUILTIN_STYLES);
 let nextId = 1;
@@ -59,7 +69,7 @@ const el = (tag, attrs = {}, html = '') => {
   e.innerHTML = html;
   return e;
 };
-const styleById = (id) => STYLES.find((s) => s.id === id) || STYLES[0];
+const styleById = (id) => { const all = allStyles(); return all.find((s) => s.id === id) || all[0]; };
 const isCarousel = () => state.mode === 'carrusel';
 // Ancho de referencia de gap y esquinas: una lámina (1080 px); la franja mide slides veces eso.
 const refWidth = () => REF_WIDTH * (isCarousel() ? state.slides : 1);
@@ -71,7 +81,7 @@ function releasePhotos(photos) {
   (photos || []).forEach((p) => { if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); });
 }
 function leftOutNotice() {
-  const msg = leftOutMessage(leftOutIndices(state, STYLES));
+  const msg = leftOutMessage(leftOutIndices(state, allStyles()));
   return msg ? el('p', { class: 'warn', role: 'status' }, msg) : null;
 }
 
@@ -404,7 +414,7 @@ function stepFotos() {
   if (n) {
     stage.append(el('div', { class: 'count-row' }, `<h2>Tu selección</h2><span>${n} ${n === 1 ? 'foto' : 'fotos'}</span>`));
     const ul = el('ul', { class: 'thumbs' });
-    const outSet = new Set(leftOutIndices(state, STYLES));
+    const outSet = new Set(leftOutIndices(state, allStyles()));
     state.photos.forEach((p, i) => {
       const li = el('li', { class: `thumb${outSet.has(i + 1) ? ' out' : ''}` });
       if (outSet.has(i + 1)) li.append(el('span', { class: 'out-tag' }, 'Fuera'));
@@ -448,28 +458,50 @@ function styleCards(list, format, cardW, cardH) {
     pv.append(c);
     card.append(pv);
     card.append(el('div', { class: 'nm' }, `<b>${s.name}</b><i>${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}</i>`));
-    card.addEventListener('click', () => go(isCarousel() ? setCarouselStyle(state, s.id) : setStyle(state, s.id, BUILTIN_STYLES)));
+    card.addEventListener('click', () => go(isCarousel() ? setCarouselStyle(state, s.id, carouselList()) : setStyle(state, s.id, collageStyles())));
     li.append(card);
     ul.append(li);
   });
   return ul;
 }
+function styleTabs(list) {
+  // Solo hay pestañas si hay estilos instalados para este modo.
+  if (!list.length) { styleTab = 'incluidos'; return null; }
+  const seg = segmented('Origen de los estilos', [['incluidos', 'Incluidos'], ['nuevos', 'Nuevos']],
+    (v) => styleTab === v, (v) => { styleTab = v; if (v === 'nuevos') newStylesCount = 0; go(state); }, 'seg-2');
+  seg.dataset.tabs = 'origen';
+  return seg;
+}
+function emptyNuevos(text) { return el('p', { class: 'note', 'data-empty': 'nuevos' }, text); }
 function stepEstilo() {
   stage.append(segmented('Tipo de collage', [['collage', 'Collage'], ['carrusel', 'Carrusel']],
-    (v) => state.mode === v, (v) => go(setMode(state, v)), 'seg-2'));
+    (v) => state.mode === v, (v) => go(setMode(state, v, collageStyles(), carouselList())), 'seg-2'));
+  const mine = isCarousel() ? installed.carousel : installed.collage;
+  const tabs = styleTabs(mine);
+  if (newStylesCount > 0 && styleTab !== 'nuevos') {
+    stage.append(el('p', { class: 'note new-styles', role: 'status', id: 'new-styles' },
+      `${newStylesCount} ${newStylesCount === 1 ? 'estilo nuevo' : 'estilos nuevos'}`));
+  }
+  const onNuevos = !!tabs && styleTab === 'nuevos';
   if (!isCarousel()) {
     stage.append(el('p', { class: 'lead' }, 'Elige la forma del collage y el formato del lienzo.'));
+    if (tabs) stage.append(tabs);
     stage.append(segmented('Formato', FORMATS.map((f) => [f, f]), (f) => state.format === f,
-      (f) => go(setFormat(state, f, BUILTIN_STYLES))));
-    stage.append(styleCards(BUILTIN_STYLES.filter((s) => s.formats.includes(state.format)), state.format, 150, 148));
+      (f) => go(setFormat(state, f, collageStyles()))));
+    const list = (onNuevos ? installed.collage : BUILTIN_STYLES).filter((s) => s.formats.includes(state.format));
+    if (list.length) stage.append(styleCards(list, state.format, 150, 148));
+    else stage.append(emptyNuevos('No hay estilos nuevos para este formato.'));
   } else {
     stage.append(el('p', { class: 'lead' }, 'Un solo collage largo que se corta en láminas. En Instagram parece una imagen continua al deslizar.'));
+    if (tabs) stage.append(tabs);
     stage.append(segmented('Número de láminas', SLIDE_COUNTS.map((n) => [n, `${n} láminas`]),
-      (n) => state.slides === n, (n) => go(setSlides(state, n))));
+      (n) => state.slides === n, (n) => go(setSlides(state, n, carouselList()))));
     const { w, h } = panoramaSize(state.slides);
     stage.append(el('p', { class: 'note fixed-format' }, `Cada lámina es 4:5 (${w / state.slides} x ${h} px). Las líneas de puntos marcan los cortes.`));
     const maxW = Math.min(window.innerWidth - 48 - 20, 560);
-    stage.append(styleCards(carouselStylesFor(state.slides), canvasFormat(), maxW, 150));
+    const list = carouselStylesFor(state.slides, onNuevos ? installed.carousel : CAROUSEL_STYLES);
+    if (list.length) stage.append(styleCards(list, canvasFormat(), maxW, 150));
+    else stage.append(emptyNuevos(`No hay estilos nuevos de ${state.slides} láminas.`));
   }
   const notice = leftOutNotice();
   if (notice) stage.append(notice);
@@ -957,8 +989,10 @@ async function openProject(id, actions) {
     const meta = new Map(((rec.data && Array.isArray(rec.data.photos)) ? rec.data.photos : []).filter((m) => m && m.id != null).map((m) => [m.id, m]));
     const res = await decodeProjectPhotos(rec.photos, meta, (blob) => createImageBitmap(blob));
     decoded = res.photos;
-    const next = restoreState(rec.data, decoded);
+    await packsReady; // los estilos instalados deben estar cargados para reconocer los de un pack
+    const next = restoreState(rec.data, decoded, collageStyles(), carouselList());
     dropCurrent();
+    styleTab = isInstalledId(next.styleId) ? 'nuevos' : 'incluidos';
     blobCache = new Map(rec.photos.map((ph) => [ph.id, ph.blob]));
     decoded.forEach((p) => { const n = /^p(\d+)$/.exec(p.id); if (n) nextId = Math.max(nextId, Number(n[1]) + 1); });
     project = { id: rec.id, name: rec.name };
@@ -991,6 +1025,24 @@ if (document.fonts && document.fonts.load) {
   Promise.all([document.fonts.load("600 40px 'Fraunces'"), document.fonts.load("500 40px 'Inter'")])
     .then(() => { renderStep(); });
 }
+
+/* ---------- Packs de estilos ---------- */
+// Los instalados se cargan al arrancar (también sin conexión); la sincronización va aparte, sin bloquear.
+const packStore = createPackStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
+const loadInstalled = async () => { installed = splitInstalled(await installedStyles(packStore)); };
+const packsReady = loadInstalled().catch(() => {});
+async function syncInBackground() {
+  if (typeof navigator === 'undefined' || !navigator.onLine) return;
+  try {
+    const indexUrl = new URL(INDEX_PATH, document.baseURI).href;
+    const res = await syncPacks((u) => fetch(u, { cache: 'no-cache' }), packStore, indexUrl);
+    if (!res.added.length) return;
+    await loadInstalled();
+    newStylesCount += res.added.length;
+    if (state.step === 2) renderStep(); // el paso Estilo se redibuja con lo nuevo
+  } catch { /* sin packs nuevos: la app sigue con lo que tiene */ }
+}
+packsReady.then(() => { if (state.step === 2) renderStep(); }).then(syncInBackground);
 
 /* ---------- Instalación y modo sin conexión ---------- */
 function showUpdate(message, apply) {

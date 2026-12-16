@@ -1,6 +1,6 @@
 // Logica del service worker, separada de sw.js para poder probarla en node.
 // Todas las rutas son relativas al alcance (scope) del worker: la app vive en un subdirectorio de GitHub Pages.
-export const SHELL_CACHE = 'collage-shell-v1';
+export const SHELL_CACHE = 'collage-shell-v2';
 export const PACKS_CACHE = 'collage-packs-v1';
 const SHELL_PREFIX = 'collage-shell-';
 
@@ -18,6 +18,7 @@ export const SHELL_FILES = [
   './src/core/exifdate.js',
   './src/core/filters.js',
   './src/core/fit.js',
+  './src/core/packs.js',
   './src/core/palette.js',
   './src/core/photos.js',
   './src/core/projects.js',
