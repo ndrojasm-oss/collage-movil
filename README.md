@@ -43,7 +43,7 @@ Un pack es un archivo `.json` dentro de la carpeta `packs/` con una lista de est
 
 Reglas: un pack pesa como máximo 200 KB; los fondos usan la gama grafito y hueso con el acento terracota (`#C8643C`); los carruseles usan solo el formato `4:5` y de 2 a 4 láminas. Los estilos que no cumplen las reglas se ignoran sin estropear el resto.
 
-Si además cambias el código de la app (cualquier archivo de `src/`, `index.html`, etc.), sube el número de `SHELL_CACHE` en `sw-core.js` (por ejemplo de `collage-shell-v2` a `collage-shell-v3`). Así los móviles descargan la versión nueva en vez de usar la guardada. Los packs no lo necesitan.
+Si además cambias el código de la app (cualquier archivo de `src/`, `index.html`, etc.), sube el número de `SHELL_CACHE` en `sw-core.js` (por ejemplo de `collage-shell-v3` a `collage-shell-v4`) y ejecuta `node scripts/shell-hash.mjs` para actualizar la huella que comprueba `npm test`. Así los móviles descargan la versión nueva en vez de usar la guardada. Los packs no lo necesitan.
 
 ## Probar los cambios (opcional)
 

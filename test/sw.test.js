@@ -25,6 +25,7 @@ function runtimeFiles() {
 }
 
 // Caché y red falsas
+const addAllArgs = [];
 function fakeCaches() {
   const stores = new Map();
   const open = async (name) => {
@@ -33,7 +34,7 @@ function fakeCaches() {
     return {
       match: async (req) => m.get(typeof req === 'string' ? req : req.url),
       put: async (req, res) => { m.set(typeof req === 'string' ? req : req.url, res); },
-      addAll: async (urls) => { for (const u of urls) m.set(new URL(u, SCOPE).href, new Response('shell:' + u)); },
+      addAll: async (reqs) => { for (const u of reqs) { const url = typeof u === 'string' ? u : u.url; m.set(new URL(url, SCOPE).href, new Response('shell:' + url)); addAllArgs.push(u); } },
     };
   };
   return {
@@ -57,21 +58,21 @@ test('el service worker precachea todos los archivos de la lista del shell', () 
   assert.ok(!listed.some((f) => /^(test|docs|\.superpowers|node_modules|scripts)\//.test(f) || f === 'package.json'));
 });
 
-test('la instalación precachea la lista completa en collage-shell-v2', async () => {
-  assert.equal(SHELL_CACHE, 'collage-shell-v2');
+test('la instalación precachea la lista completa en collage-shell-v3', async () => {
+  assert.equal(SHELL_CACHE, 'collage-shell-v3');
   const caches = fakeCaches();
   const w = createWorker({ caches, fetch: async () => { throw new Error('offline'); }, scope: SCOPE });
   await w.install();
-  const m = caches.stores.get('collage-shell-v2');
+  const m = caches.stores.get('collage-shell-v3');
   assert.equal(m.size, SHELL_FILES.length);
 });
 
 test('al activar borra cachés collage-shell antiguas y respeta las demás', async () => {
   const caches = fakeCaches();
-  await caches.open('collage-shell-v0'); await caches.open('collage-shell-v2');
+  await caches.open('collage-shell-v0'); await caches.open('collage-shell-v3');
   await caches.open(PACKS_CACHE); await caches.open('otra-cosa');
   await createWorker({ caches, fetch: async () => {}, scope: SCOPE }).activate();
-  assert.deepEqual([...caches.stores.keys()].sort(), ['collage-packs-v1', 'collage-shell-v2', 'otra-cosa']);
+  assert.deepEqual([...caches.stores.keys()].sort(), ['collage-packs-v1', 'collage-shell-v3', 'otra-cosa']);
 });
 
 test('routeFor clasifica shell, packs y otros', () => {
@@ -151,4 +152,24 @@ test('index.html enlaza el manifiesto con ruta relativa', () => {
   const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
   assert.match(html, /rel="apple-touch-icon" href="icons\//);
+});
+
+test('la instalación salta la caché HTTP del navegador (cache: reload) para no mezclar módulos viejos y nuevos', async () => {
+  addAllArgs.length = 0;
+  const caches = fakeCaches();
+  await createWorker({ caches, fetch: async () => { throw new Error('offline'); }, scope: SCOPE }).install();
+  assert.equal(addAllArgs.length, SHELL_FILES.length);
+  for (const r of addAllArgs) {
+    assert.equal(typeof r, 'object');
+    assert.equal(r.cache, 'reload', r.url);
+  }
+  assert.ok(addAllArgs.some((r) => r.url === new URL('src/ui/app.js', SCOPE).href));
+});
+
+test('si el código del shell cambia, SHELL_CACHE debe subir (huella en test/fixtures/shell-hash.json)', async () => {
+  const { computeShellHash } = await import('../scripts/shell-hash.mjs');
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'test/fixtures/shell-hash.json'), 'utf8'));
+  assert.ok(SHELL_CACHE in manifest, `falta la huella de ${SHELL_CACHE}: sube SHELL_CACHE y ejecuta node scripts/shell-hash.mjs`);
+  assert.equal(manifest[SHELL_CACHE], computeShellHash(),
+    `El código cambió sin subir SHELL_CACHE (${SHELL_CACHE}). Sube la versión en sw-core.js y ejecuta: node scripts/shell-hash.mjs`);
 });

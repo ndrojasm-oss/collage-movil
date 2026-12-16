@@ -203,3 +203,5 @@ input[type="range"]:disabled { opacity: 0.35; }
 /* Aviso discreto de versión nueva */
 .update-notice { position: fixed; left: 50%; top: calc(var(--safe-t) + 8px); transform: translateX(-50%); width: min(calc(100vw - 32px), 528px); padding: 10px 14px; border-radius: var(--r-m); background: var(--grafito-3); border: 1px solid var(--acento); color: var(--hueso); font: 500 14px var(--sans); text-align: center; cursor: pointer; z-index: 30; }
 .update-notice:disabled { opacity: .6; cursor: default; }
+
+.note-small { font-size: 12px; }

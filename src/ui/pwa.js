@@ -2,13 +2,17 @@
 // los datos (IndexedDB) no se tocan.
 export const UPDATE_MESSAGE = 'Hay una versión nueva. Toca para actualizar.';
 
-export async function setupPwa({ serviceWorker, showUpdate, reload }) {
+// beforeReload (opcional): guarda el trabajo antes de recargar; si devuelve false o falla, no se recarga.
+export async function setupPwa({ serviceWorker, showUpdate, reload, beforeReload }) {
   if (!serviceWorker) return;
   let asked = false;
   serviceWorker.addEventListener('controllerchange', () => {
     if (!asked) return; // primera instalacion (clients.claim): no recargar
     asked = false;
-    reload();
+    Promise.resolve().then(() => (beforeReload ? beforeReload() : true)).then(
+      (ok) => { if (ok !== false) reload(); },
+      () => { /* no se pudo guardar: se sigue con la página abierta */ },
+    );
   });
   const offer = (worker) => showUpdate(UPDATE_MESSAGE, () => { asked = true; worker.postMessage({ type: 'SKIP_WAITING' }); });
   try {

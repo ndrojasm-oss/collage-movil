@@ -122,6 +122,36 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
 export function hasWorkToSave(state) {
   return !!state && Array.isArray(state.photos) && state.photos.length > 0;
 }
+/** Guardado automático (al ocultarse la página): solo con fotos y desde el paso 2 (Estilo). */
+export function shouldAutosave(state) {
+  return hasWorkToSave(state) && Number(state.step) >= 2;
+}
+/**
+ * Guarda en segundo plano con `save(state)` (que usa la cola de guardado y reutiliza el id del proyecto).
+ * `run` resuelve true si guardó; false si no hacía falta (sin cambios desde el último guardado) o falló.
+ */
+export function createAutosaver(save) {
+  let last = null;
+  return {
+    async run(state) {
+      if (!shouldAutosave(state) || state === last) return false;
+      last = state;
+      try { await save(state); return true; } catch { if (last === state) last = null; return false; }
+    },
+  };
+}
+/** Pide almacenamiento persistente una sola vez (para que Android no borre los proyectos). Nunca lanza. */
+export function createPersistRequester(getStorage) {
+  let done = false;
+  return async function requestPersist() {
+    if (done) return;
+    done = true;
+    try {
+      const st = getStorage();
+      if (st && typeof st.persist === 'function') await st.persist();
+    } catch { /* sin persistencia: no pasa nada */ }
+  };
+}
 /** Tras borrar `deletedId`: si era el proyecto abierto, hay que reiniciar el trabajo en pantalla. */
 export function projectAfterDelete(project, deletedId) {
   if (project && project.id != null && project.id === deletedId) {

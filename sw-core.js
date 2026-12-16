@@ -1,6 +1,6 @@
 // Logica del service worker, separada de sw.js para poder probarla en node.
 // Todas las rutas son relativas al alcance (scope) del worker: la app vive en un subdirectorio de GitHub Pages.
-export const SHELL_CACHE = 'collage-shell-v2';
+export const SHELL_CACHE = 'collage-shell-v3';
 export const PACKS_CACHE = 'collage-packs-v1';
 const SHELL_PREFIX = 'collage-shell-';
 
@@ -53,7 +53,8 @@ export function createWorker({ caches, fetch, scope }) {
 
   async function install() {
     const cache = await caches.open(SHELL_CACHE);
-    await cache.addAll(SHELL_FILES.map(abs));
+    // cache: 'reload' salta la caché HTTP (GitHub Pages: max-age=600) para no mezclar módulos de dos versiones.
+    await cache.addAll(SHELL_FILES.map((p) => new Request(abs(p), { cache: 'reload' })));
   }
 
   async function activate() {

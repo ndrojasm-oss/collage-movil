@@ -6,7 +6,7 @@ import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
-  ProjectStoreError, createSaveQueue, hasWorkToSave, projectAfterDelete, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
@@ -668,23 +668,26 @@ function smartCropCells() {
 function smartCropGroup() {
   const g = el('div', { class: 'group smartcrop' }, '<div class="lbl">Encuadre</div>');
   const row = el('div', { class: 'smart-row' });
-  const go = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-smartcrop' }, 'Corte inteligente');
+  const btn = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-smartcrop' }, 'Corte inteligente');
   const undo = el('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-smartcrop-undo' }, 'Deshacer');
   undo.hidden = !state.smartCropUndo;
   const msg = el('p', { class: 'note', id: 'smartcrop-msg', role: 'status', 'aria-live': 'polite' },
     'Encuadra cada foto en lo más importante: las personas si las detecta. Todo ocurre en tu móvil.');
-  go.addEventListener('click', async () => {
-    go.disabled = true; undo.disabled = true;
-    msg.textContent = 'Buscando a las personas...';
+  btn.addEventListener('click', async () => {
+    btn.disabled = true; undo.disabled = true;
+    msg.textContent = 'Buscando lo importante…';
+    const ctx = { token: workToken, projectId: project.id, step: state.step };
     const snapshot = state.photos.slice(0, styleById(state.styleId).cells.length);
     const found = new Map();
     for (const p of snapshot) found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
+    // Si mientras tanto se abrió otro proyecto o se cambió de paso, el resultado ya no es de esta pantalla.
+    if (ctx.token !== workToken || ctx.projectId !== project.id || ctx.step !== state.step) return;
     const foci = state.photos.map((p) => found.get(p.id) || null);
     const before = state;
     state = applySmartCrop(state, foci, smartCropCells());
-    go.disabled = false; undo.disabled = false;
+    btn.disabled = false; undo.disabled = false;
     if (state === before) {
-      msg.textContent = 'No encontré a nadie claro; dejé el encuadre como estaba.';
+      msg.textContent = 'No encontré nada claro; dejé el encuadre como estaba.';
       return;
     }
     undo.hidden = false;
@@ -698,7 +701,7 @@ function smartCropGroup() {
     msg.textContent = 'Encuadre anterior restaurado.';
     schedulePreview();
   });
-  row.append(go, undo);
+  row.append(btn, undo);
   g.append(row, msg);
   return g;
 }
@@ -750,7 +753,7 @@ function stepExportar() {
     ? `Se guardan ${state.slides} imágenes PNG de ${panoramaSize(state.slides).w / state.slides} x ${panoramaSize(state.slides).h} px, numeradas en orden. Súbelas a Instagram en ese orden como un solo carrusel.`
     : `Se guarda como PNG de ${exportSize(state.format).w} x ${exportSize(state.format).h} px.`;
   card.append(el('p', { class: 'note' }, note));
-  card.append(el('p', { class: 'note', style: 'font-size:12px' }, 'Compartir abre el menú de tu móvil (Instagram, WhatsApp, etc.). Guardar deja el archivo en Descargas.'));
+  card.append(el('p', { class: 'note note-small' }, 'Compartir abre el menú de tu móvil (Instagram, WhatsApp, etc.). Guardar deja el archivo en Descargas.'));
   const status = el('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, '');
   card.append(status);
   const buttons = [share, save, keep];
@@ -786,9 +789,9 @@ async function runExport(action, buttons, pressed, status) {
     else result = await (action === 'share' ? exportAndShare : exportAndSave)(big, name);
     const what = carousel ? 'carrusel' : 'collage';
     if (result === 'shared') status.textContent = `Listo, ${what} compartido`;
-    else if (result === 'downloaded-after-share-error') status.textContent = 'No pude abrir el menú de compartir; guardé la imagen en descargas.';
+    else if (result === 'downloaded-after-share-error') status.textContent = 'No pude abrir el menú de compartir; guardé la imagen en Descargas.';
     else if (result === 'downloaded') {
-      status.textContent = carousel ? `Listo, ${slides} imágenes guardadas en descargas` : 'Listo, collage guardado en descargas';
+      status.textContent = carousel ? `Listo, ${slides} imágenes guardadas en Descargas` : 'Listo, collage guardado en Descargas';
     }
   } catch (e) {
     status.textContent = exportErrorMessage(e);
@@ -804,6 +807,7 @@ async function runExport(action, buttons, pressed, status) {
 const store = createProjectStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
 let project = { id: null, name: '' }; // proyecto abierto (null = aún sin guardar)
 let blobCache = new Map();            // id de foto -> JPEG ya codificado (evita recodificar al guardar de nuevo)
+const requestPersist = createPersistRequester(() => (typeof navigator !== 'undefined' ? navigator.storage : null));
 const saveQueue = createSaveQueue();  // guardados y borrados de uno en uno, en orden
 let inProjects = false;
 let thumbUrls = [];
@@ -861,6 +865,7 @@ function saveProject(snap) {
     const name = (snap.text.title || '').trim() || project.name || `Collage ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
     await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos });
     project = { id, name };
+    requestPersist();
   });
 }
 
@@ -887,7 +892,9 @@ async function flushCurrent() {
   if (!hasWorkToSave(state)) return true;
   try { await saveProject(state); return true; } catch (e) { notify(storageErrorMessage(e), 'error'); return false; }
 }
+let workToken = 0; // cambia cada vez que se descarta el trabajo en pantalla (otro proyecto, nuevo, borrado)
 function dropCurrent() {
+  workToken++;
   forgetSamples(state.photos.map((p) => p.id));
   releasePhotos(state.photos);
   blobCache = new Map();
@@ -1013,6 +1020,11 @@ async function newCollage() {
   leaveProjects();
 }
 
+// Android puede cerrar la PWA en segundo plano: se guarda al ocultarla (misma cola y mismo id de proyecto).
+const autosaver = createAutosaver((snap) => saveProject(snap));
+const autosaveNow = () => { if (!inProjects || state.photos.length) autosaver.run(state); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') autosaveNow(); });
+window.addEventListener('pagehide', autosaveNow);
 $('#btn-projects').addEventListener('click', () => (inProjects ? leaveProjects() : showProjects()));
 window.addEventListener('pagehide', (e) => { if (!e.persisted) releasePhotos(state.photos); });
 
@@ -1049,4 +1061,5 @@ function showUpdate(message, apply) {
   b.textContent = message;
   b.onclick = () => { b.disabled = true; apply(); };
 }
-setupPwa({ serviceWorker: typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined, showUpdate, reload: () => location.reload() });
+setupPwa({ serviceWorker: typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined, showUpdate, reload: () => location.reload(),
+  beforeReload: flushCurrent });

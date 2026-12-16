@@ -390,3 +390,59 @@ test('restoreState reconoce un estilo de pack instalado y, si falta, vuelve al p
   const rc = restoreState({ mode: 'carrusel', slides: 2, styleId: 'pack-car' }, [], BUILTIN_STYLES, [...CAROUSEL_STYLES, car]);
   assert.equal(rc.styleId, 'pack-car');
 });
+
+import { shouldAutosave, createAutosaver } from '../src/core/projects.js';
+
+test('shouldAutosave: solo con fotos y desde el paso 2', () => {
+  const s = createState(BUILTIN_STYLES);
+  const withPhoto = { ...s, photos: [{ id: 'a', width: 1, height: 1 }] };
+  assert.equal(shouldAutosave(s), false);
+  assert.equal(shouldAutosave({ ...withPhoto, step: 1 }), false);
+  for (const step of [2, 3, 4]) assert.equal(shouldAutosave({ ...withPhoto, step }), true);
+  assert.equal(shouldAutosave({ ...s, step: 3 }), false, 'sin fotos no hay nada que guardar');
+  assert.equal(shouldAutosave(null), false);
+});
+
+test('el guardado al ocultar la página no crea proyectos duplicados y no repite si no hubo cambios', async () => {
+  const queue = createSaveQueue();
+  const project = { id: null };
+  const created = [];
+  const save = (snap) => queue.save(project.id, async () => {
+    const id = project.id || `proj-${created.length + 1}`;
+    if (!project.id) created.push(id);
+    project.id = id;
+  });
+  const auto = createAutosaver(save);
+  const s1 = { ...createState(BUILTIN_STYLES), step: 3, photos: [{ id: 'a', width: 1, height: 1 }] };
+  const p1 = auto.run(s1), p2 = auto.run(s1); // visibilitychange y pagehide seguidos
+  await Promise.all([p1, p2]);
+  assert.deepEqual(created, ['proj-1']);
+  const s2 = { ...s1, gap: 5 };
+  await auto.run(s2);
+  assert.deepEqual(created, ['proj-1'], 'reutiliza el proyecto');
+  assert.equal(await auto.run(s2), false, 'mismo estado: no se guarda otra vez');
+  assert.equal(await auto.run({ ...s1, step: 1 }), false, 'en el paso 1 no se guarda');
+});
+
+test('si el guardado automático falla, no lanza y se puede reintentar', async () => {
+  let fail = true, calls = 0;
+  const auto = createAutosaver(async () => { calls++; if (fail) throw new Error('cuota'); });
+  const s = { ...createState(BUILTIN_STYLES), step: 2, photos: [{ id: 'a', width: 1, height: 1 }] };
+  assert.equal(await auto.run(s), false);
+  fail = false;
+  assert.equal(await auto.run(s), true);
+  assert.equal(calls, 2);
+});
+
+import { createPersistRequester } from '../src/core/projects.js';
+
+test('persist se pide una sola vez, solo si existe, y un fallo se ignora', async () => {
+  let calls = 0;
+  const req = createPersistRequester(() => ({ persist: async () => { calls++; return true; } }));
+  await req(); await req(); await req();
+  assert.equal(calls, 1);
+  await assert.doesNotReject(createPersistRequester(() => undefined)());
+  await assert.doesNotReject(createPersistRequester(() => ({}))());
+  await assert.doesNotReject(createPersistRequester(() => ({ persist: async () => { throw new Error('no'); } }))());
+  await assert.doesNotReject(createPersistRequester(() => { throw new Error('no'); })());
+});
