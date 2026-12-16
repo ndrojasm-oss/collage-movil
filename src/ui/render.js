@@ -4,6 +4,7 @@
 // lo desconocido o malformado se ignora sin error). Coordenadas relativas 0..1
 // del lienzo; "size" es fracción del ANCHO del lienzo.
 //   { type: 'text', slot: 'title'|'subtitle'|'caption', x, y, size?, color?, font?: 'serif'|'sans'|id de FONTS, align?: 'left'|'center'|'right', maxW? }
+//       inFrame: true si el texto va en la franja de un marco (con paleta automática toma un color que contraste con él).
 //       maxW (0..1, fracción del ancho): ancho máximo del texto; si no cabe, se encoge (también sin maxW, al lienzo).
 //       Solo se dibuja si opts.text[slot] tiene texto. x es el punto de anclaje según align.
 //       La ranura 'caption' es el pie opcional (fecha y lugar): cada estilo define la suya con su
@@ -55,12 +56,33 @@ import { overlayRect } from '../core/overlays.js';
 import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
 
 // Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
+// Excepciones: el marco sólido (negro de "Marco sobre su fondo") es parte de la composición y no cambia; y un texto
+// con inFrame (va en la franja de un marco) toma el oscuro o el claro que más contraste con ese marco, nunca
+// palette.text, que podría ser casi del mismo color que el marco.
+const INK_DARK = '#1E1F22', INK_LIGHT = '#FAF8F4';
+function relLum(c) {
+  const rgb = hexRgb(c);
+  if (!rgb) return 0;
+  const ch = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2]);
+}
+export function inkOn(c) {
+  const l = relLum(c);
+  return (l + 0.05) / (relLum(INK_DARK) + 0.05) >= (relLum(INK_LIGHT) + 0.05) / (l + 0.05) ? INK_DARK : INK_LIGHT;
+}
 function recolor(list, palette) {
   if (!palette) return list;
-  return list.map((d) => {
-    if (d.type === 'text' && palette.text) return { ...d, color: palette.text };
+  const frames = list.map((d) => {
+    if (d.type === 'frame' && d.style === 'solid') return d;
     if ((d.type === 'frame' || d.type === 'perforations') && palette.frame) return { ...d, color: palette.frame };
     return d;
+  });
+  const frame = frames.find((d) => d.type === 'frame');
+  const frameColor = frame && typeof frame.color === 'string' ? frame.color : null;
+  return frames.map((d) => {
+    if (d.type !== 'text') return d;
+    if (d.inFrame === true && frameColor) return { ...d, color: inkOn(frameColor) };
+    return palette.text ? { ...d, color: palette.text } : d;
   });
 }
 

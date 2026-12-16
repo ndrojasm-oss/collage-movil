@@ -326,3 +326,8 @@ test('un pack no puede usar el id de un estilo inspirado', async () => {
   const res = splitInstalled(ids.map((id) => style(id)));
   assert.equal(res.collage.length + res.carousel.length, 0);
 });
+
+test('sanitizeStyle no copia layouts en un carrusel', () => {
+  const s = style('car-lay', 1, { formats: ['4:5'], slides: 2, layouts: { '4:5': { decor: [] } } });
+  assert.ok(!('layouts' in sanitizeStyle(s)));
+});

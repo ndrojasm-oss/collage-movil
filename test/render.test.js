@@ -766,3 +766,50 @@ test('maxW limita el ancho del texto aunque quepa en el lienzo', () => {
   renderCollage(libre, { ...st, decor: [{ ...st.decor[0], maxW: undefined }] }, [], { ...base, text: { title: 'x'.repeat(20) } });
   assert.equal(Number(/(\d+)px/.exec(libre.calls.find((c) => c[0] === 'fillText')[4])[1]), 54);
 });
+
+/* ---------- Paleta automática y textos dentro de un marco ---------- */
+const lum = (hex) => {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const ch = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * ch((n >> 16) & 255) + 0.7152 * ch((n >> 8) & 255) + 0.0722 * ch(n & 255);
+};
+const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+function textColors(style, opts) {
+  const ctx = fakeCtx();
+  const seen = [];
+  const orig = ctx.fillText;
+  ctx.fillText = function (...a) { seen.push(this.fillStyle); return orig.apply(this, a); };
+  renderCollage(ctx, style, [photo(), photo(), photo()], opts);
+  return { seen, ctx };
+}
+
+test('con paleta, el texto de la franja de un marco contrasta con el marco (marco-sobre-fondo y polaroids)', async () => {
+  const { INSPIRED_STYLES } = await import('../src/styles/inspirados.js');
+  const pal = { background: '#E8E2D6', frame: '#F1ECE2', text: '#EDE7DC' }; // texto y marco casi iguales
+  for (const id of ['marco-sobre-fondo', 'polaroids-sobre-foto']) {
+    const st = INSPIRED_STYLES.find((s) => s.id === id);
+    const frame = st.decor.find((d) => d.type === 'frame');
+    const { seen, ctx } = textColors(st, { ...base, width: 1080, height: 1350, text: { title: 'Hola', subtitle: 'Adiós' }, caption: 'Mayo de 2026', palette: pal });
+    // Color del marco tal como se pinta: el sólido sigue negro; la polaroid toma el de la paleta.
+    const painted = ctx.calls.filter((c) => c[0] === 'fillRect').map((c) => c[5]);
+    const frameColor = frame.style === 'solid' ? frame.color : pal.frame;
+    assert.ok(painted.includes(frameColor), `${id}: marco ${frameColor}`);
+    const inFrame = st.decor.filter((d) => d.type === 'text' && d.inFrame).length;
+    assert.ok(inFrame >= 1, id);
+    const chinColors = seen.slice(0, seen.length);
+    assert.ok(chinColors.some((c) => contrast(c, frameColor) >= 4.5), id);
+    for (const c of chinColors) {
+      if (c === pal.text) continue; // textos fuera del marco siguen la paleta
+      assert.ok(contrast(c, frameColor) >= 4.5, `${id}: ${c} sobre ${frameColor}`);
+    }
+  }
+});
+
+test('con paleta, el marco sólido no cambia de color; sin paleta los textos conservan el suyo', async () => {
+  const { INSPIRED_STYLES } = await import('../src/styles/inspirados.js');
+  const st = INSPIRED_STYLES.find((s) => s.id === 'marco-sobre-fondo');
+  const { ctx } = textColors(st, { ...base, width: 1080, height: 1920, palette: { background: '#222222', frame: '#abcdef', text: '#fedcba' } });
+  assert.ok(!ctx.calls.some((c) => c[0] === 'fillRect' && c[5] === '#abcdef'));
+  const { seen } = textColors(st, { ...base, width: 1080, height: 1920, text: { title: 'Hola' } });
+  assert.deepEqual(seen, ['#FAF8F4']);
+});

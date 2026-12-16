@@ -43,7 +43,7 @@ function build(id, name, formats, background, make, extra = {}) {
 
 /* ---------- Mapas: país con título manuscrito debajo ---------- */
 // Tamaños de letra por formato: título, subtítulo y pie (px de un lienzo de 1080 de ancho).
-const MAP_TEXT = { '9:16': [118, 38, 24], '4:5': [96, 32, 22], '1:1': [84, 28, 20] };
+const MAP_TEXT = { '9:16': [126, 42, 25], '4:5': [96, 32, 22], '1:1': [84, 28, 20] };
 function mapa(country) {
   const aspect = COUNTRIES[country].aspect;
   // Con recuadro (Canarias, abajo a la izquierda) el título se separa más para no pegarse a él.
@@ -57,8 +57,10 @@ function mapa(country) {
     let mh = avail, mw = mh * aspect;
     const maxW = W * (f === '9:16' ? 0.96 : 0.88);
     if (mw > maxW) { mw = maxW; mh = mw / aspect; }
-    // El grupo mapa + textos se centra en el lienzo.
-    const y0 = top + (avail - mh) / 2;
+    // El grupo mapa + textos se centra en el lienzo, un poco más arriba (hasta un 4 % del alto) cuando sobra sitio:
+    // el centro óptico está por encima del centro real (en 9:16, España es ancha y deja aire arriba y abajo).
+    const spare = avail - mh;
+    const y0 = top + spare / 2 - Math.min(spare / 2, H * 0.04);
     const mapBottom = y0 + mh;
     const titleY = mapBottom + T * air;
     const subY = titleY + T * LINE + S * 0.2;
@@ -230,9 +232,9 @@ function marco(f, W, H) {
     cells: [c(x, y, w, h, { radius: 0 })], // foto de esquinas rectas dentro del marco
     decor: [
       { type: 'frame', style: 'solid', color: NEGRO, pad: MARCO_PAD, chin: MARCO_CHIN },
-      t('title', W / 2, titleY, T, 'playfair-italic', PAPEL, { maxW }),
-      t('subtitle', W / 2, subY, S, 'sans', CLARO, { maxW }),
-      t('caption', W / 2, capY, C, 'sans', CLARO, { maxW }),
+      t('title', W / 2, titleY, T, 'playfair-italic', PAPEL, { maxW, inFrame: true }),
+      t('subtitle', W / 2, subY, S, 'sans', CLARO, { maxW, inFrame: true }),
+      t('caption', W / 2, capY, C, 'sans', CLARO, { maxW, inFrame: true }),
     ],
   };
 }
@@ -247,7 +249,7 @@ function chinText(t, W, cell, lines) {
   const total = lines.reduce((a, l) => a + l.size * (LINE + 0.12), 0) - lines[lines.length - 1].size * 0.12;
   let y = cell.y + cell.h + (chin - total) / 2 + side * POLA_PAD * 0.1;
   return lines.map((l) => {
-    const d = t(l.slot, cell.x + cell.w / 2, y, l.size, l.font, l.color || GRAFITO, { maxW });
+    const d = t(l.slot, cell.x + cell.w / 2, y, l.size, l.font, l.color || GRAFITO, { maxW, inFrame: true });
     y += l.size * (LINE + 0.12);
     return d;
   });

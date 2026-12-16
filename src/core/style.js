@@ -50,6 +50,9 @@ export function validateStyle(style) {
       if (d && typeof d === 'object' && d.type === 'text' && 'font' in d && !isDecorFont(d.font)) {
         errors.push(`decor ${i}: font debe ser serif, sans o una letra incluida`);
       }
+      if (d && typeof d === 'object' && d.type === 'text' && 'inFrame' in d && typeof d.inFrame !== 'boolean') {
+        errors.push(`decor ${i}: inFrame debe ser true o false`);
+      }
       if (d && typeof d === 'object' && d.type === 'text' && 'maxW' in d && !(isNum(d.maxW) && d.maxW > 0 && d.maxW <= 1)) {
         errors.push(`decor ${i}: maxW debe estar entre 0 y 1`);
       }
@@ -60,7 +63,8 @@ export function validateStyle(style) {
       }
     });
   }
-  if ('layouts' in style) errors.push(...layoutErrors(style));
+  if ('layouts' in style && 'slides' in style) errors.push('un carrusel no admite layouts (sus celdas son de la franja entera)');
+  else if ('layouts' in style) errors.push(...layoutErrors(style));
   const hasShape = 'shape' in style;
   if (hasShape) {
     const sh = style.shape;

@@ -261,3 +261,13 @@ test('validateStyle: maxW de un texto entre 0 y 1', () => {
   assert.equal(validateStyle(mk(0.5)).ok, true);
   for (const v of [0, -0.2, 1.5, 'x', NaN]) assert.equal(validateStyle(mk(v)).ok, false, String(v));
 });
+
+test('validateStyle: un carrusel no admite layouts e inFrame es booleano', () => {
+  const car = { ...two(), formats: ['4:5'], slides: 2, layouts: { '4:5': { decor: [] } } };
+  assert.equal(validateStyle(car).ok, false);
+  const { layouts, ...sin } = car;
+  assert.equal(validateStyle(sin).ok, true);
+  const mk = (inFrame) => ({ ...base(), decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.5, inFrame }] });
+  assert.equal(validateStyle(mk(true)).ok, true);
+  assert.equal(validateStyle(mk('si')).ok, false);
+});

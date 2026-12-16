@@ -46,7 +46,7 @@ export function sanitizeStyle(s) {
   if (s.shape) out.shape = { country: s.shape.country, box: copyBox(s.shape.box) };
   if (s.backdrop) out.backdrop = { source: s.backdrop.source, blur: s.backdrop.blur };
   if (Array.isArray(s.decor)) out.decor = copyDecor(s.decor);
-  if (isObj(s.layouts)) {
+  if (isObj(s.layouts) && !('slides' in s)) { // un carrusel no lleva layouts
     // Disposición por formato: solo box, cells y decor, copiados igual que los del estilo.
     out.layouts = {};
     for (const [f, o] of Object.entries(s.layouts)) {
