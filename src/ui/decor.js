@@ -108,6 +108,23 @@ export function perforationBand(d) {
   return 0.012 + 0.022;
 }
 
+/** Decoración que se mueve con las fotos (tamaño del collage): posición por el mapa afín; el texto crece por el menor factor. */
+export function mapDecor(d, xf, W, H) {
+  if (!d || !xf) return d;
+  const f = Math.min(xf.sx, xf.sy);
+  if (d.type === 'text') {
+    if (!isNum(d.x) || !isNum(d.y)) return d;
+    const size = isNum(d.size) && d.size > 0 && d.size < 1 ? d.size : 0.04;
+    const out = { ...d, x: (xf.sx * d.x * W + xf.tx) / W, y: (xf.sy * d.y * H + xf.ty) / H, size: Math.min(0.99, size * f) };
+    if (isNum(d.maxW) && d.maxW > 0 && d.maxW <= 1) out.maxW = Math.min(1, d.maxW * xf.sx);
+    return out;
+  }
+  if (d.type === 'rule' && isNum(d.x) && isNum(d.y) && isNum(d.w)) {
+    return { ...d, x: (xf.sx * d.x * W + xf.tx) / W, y: (xf.sy * d.y * H + xf.ty) / H, w: d.w * xf.sx };
+  }
+  return d;
+}
+
 /** Decoración global posterior a las fotos: text, rule, perforations. */
 export function drawDecor(ctx, d, W, H, text, fonts) {
   if (d.type === 'text') {

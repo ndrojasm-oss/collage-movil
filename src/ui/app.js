@@ -13,8 +13,8 @@ import {
   MAX_OVERLAYS, MSG_MAX_OVERLAYS, OVERLAY_MAX_SIDE, loadOverlay, newOverlay, addOverlay, moveOverlay, scaleOverlay,
   setOverlayOpacity, removeOverlay, hitOverlay,
 } from '../core/overlays.js';
-import { renderCollage, releaseBackdrop, clearBackdropCache, collageScaleFor } from './render.js';
-import { scaledCells, toContentPoint } from '../core/zoomfit.js';
+import { renderCollage, releaseBackdrop, clearBackdropCache, collageTransformFor } from './render.js';
+import { scaledCells, IDENTITY } from '../core/zoomfit.js';
 import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily, fontLoadSpec } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
@@ -185,10 +185,13 @@ function currentCells(W, H) {
 }
 // Índice en state.photos de la foto de cada celda del estilo actual (la foto de fondo elegida no ocupa celda).
 const cellPhotoIdx = () => splitBackdrop(styleById(state.styleId), state.photos, state.backdropPhotoId).indices;
-// Escala con la que se dibuja ahora el collage de este lienzo (la misma cuenta que renderCollage; 1 con Tamaño en 0).
-function sceneScale(canvas) {
-  if (!(state.collageScale > 0)) return 1;
-  return collageScaleFor(canvas.getContext('2d'), styleById(state.styleId), state.photos, drawOpts(canvas));
+// Mapa afín del Tamaño con el que se dibuja ahora el collage de este lienzo (la misma cuenta que renderCollage; identidad con
+// Tamaño en 0). Durante un gesto se calcula una sola vez, al empezar: no cambia mientras se mueve o gira una foto.
+let gestureXf = null; // { canvas, xf }
+function sceneXf(canvas) {
+  if (!(state.collageScale > 0)) return IDENTITY;
+  if (gestureXf && gestureXf.canvas === canvas) return gestureXf.xf;
+  return collageTransformFor(canvas.getContext('2d'), styleById(state.styleId), state.photos, drawOpts(canvas));
 }
 // Celda de la foto seleccionada (panel Giro), o -1 si no hay o ya no está en una celda.
 function selectedCell() {
@@ -246,18 +249,17 @@ function drawSeams(canvas, { numbers = true } = {}) {
 let dragOverlay = null; // { from, to, x, y } en píxeles de lienzo mientras se arrastra para intercambiar
 let gestureTimer = 0;
 
-// Celdas tal como se ven en la vista previa (con el Tamaño aplicado): para saber qué foto está bajo el dedo y para el
-// arrastre. Los gestos que mueven o giran la foto dentro de su hueco usan contentCells y toContentPoint (sin escalar).
+// Celdas tal como se ven en la vista previa (con el Tamaño aplicado): para saber qué foto está bajo el dedo, moverla, girarla
+// y para el arrastre. Son las mismas que dibuja renderCollage, así que los gestos de cada foto no necesitan más cuentas.
 function previewCells(canvas) {
-  return scaledCells(currentCells(canvas.width, canvas.height), canvas.width, canvas.height, sceneScale(canvas));
+  return scaledCells(currentCells(canvas.width, canvas.height), sceneXf(canvas));
 }
-const contentCells = (canvas) => currentCells(canvas.width, canvas.height);
 function drawDragOverlay(canvas) {
   const ctx = canvas.getContext('2d');
   const cells = previewCells(canvas);
   const { from, to, x, y } = dragOverlay;
   const lw = Math.max(2, canvas.width / 140);
-  const r = Math.max(0, state.radius * (canvas.width / refWidth()) * sceneScale(canvas));
+  const r = Math.max(0, state.radius * (canvas.width / refWidth()));
   const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
   ctx.save();
   if (cells[from]) { path(cells[from]); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); }
@@ -289,6 +291,7 @@ function attachGestures(canvas) {
   let g = { mode: 'idle', cell: -1 };
   const pos = (e) => ({ ...clientToCanvas(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY), cx: e.clientX, cy: e.clientY });
   const reset = () => {
+    gestureXf = null;
     clearTimeout(gestureTimer); gestureTimer = 0;
     const wasDrag = g.mode === 'drag';
     g = { mode: 'idle', cell: -1 };
@@ -307,6 +310,8 @@ function attachGestures(canvas) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const p = pos(e);
     if (pointers.size === 0) {
+      gestureXf = null;
+      gestureXf = { canvas, xf: sceneXf(canvas) };
       // Un toque que empieza sobre un sello (el de más arriba primero) mueve o escala ese sello; fuera de ellos, todo sigue igual.
       const oi = ovHit(p);
       if (oi >= 0) {
@@ -398,18 +403,14 @@ function attachGestures(canvas) {
       dragOverlay = { from: g.cell, to: hitCell(cells, p.x, p.y), x: p.x, y: p.y };
       schedulePreview();
     } else if (g.mode === 'pan' && photo && cells[g.cell]) {
-      // El dedo se mueve en el lienzo; la foto, en su hueco sin escalar: los desplazamientos se dividen por la escala.
-      const sc = sceneScale(canvas);
-      const d = panDeltaForDrag(photo.width, photo.height, contentCells(canvas)[g.cell], photo.view, (p.x - g.last.x) / sc, (p.y - g.last.y) / sc);
+      const d = panDeltaForDrag(photo.width, photo.height, cells[g.cell], photo.view, p.x - g.last.x, p.y - g.last.y);
       g.last = p;
       setView(applyPinch(photo.view, 1, d));
     } else if (g.mode === 'pinch' && photo && cells[g.cell]) {
       const [a, b] = two();
-      const m = mid(a, b), dd = dist(a, b);
-      const sc = sceneScale(canvas), cell = contentCells(canvas)[g.cell];
-      const mc = toContentPoint(m, canvas.width, canvas.height, sc);
+      const m = mid(a, b), dd = dist(a, b), cell = cells[g.cell];
       const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
-      const anchor = { x: (mc.x - cell.x) / cell.w, y: (mc.y - cell.y) / cell.h };
+      const anchor = { x: (m.x - cell.x) / cell.w, y: (m.y - cell.y) / cell.h };
       // Pasada la zona muerta, el giro se cuenta desde el inicio del gesto: la foto sigue a los dedos sin desfase.
       if (!g.lastPair && g.startPair && Math.abs(angleDelta(g.startPair[0], g.startPair[1], a, b)) >= ROTATE_DEADZONE_DEG) {
         g.rotated = true; g.lastPair = g.startPair;
@@ -417,7 +418,7 @@ function attachGestures(canvas) {
       const turn = g.lastPair ? angleDelta(g.lastPair[0], g.lastPair[1], a, b) : 0;
       if (g.lastPair) g.lastPair = [a, b];
       const zoomed = pinchRotate(photo.width, photo.height, cell, photo.view, ratio, turn, anchor);
-      const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, (m.x - g.lastMid.x) / sc, (m.y - g.lastMid.y) / sc);
+      const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, m.x - g.lastMid.x, m.y - g.lastMid.y);
       g.lastDist = dd; g.lastMid = m;
       setView(applyPinch(zoomed, 1, d));
       if (turn) syncPhotoPanel();
@@ -1031,10 +1032,14 @@ function filterRow() {
 }
 // Corte inteligente: botón opcional (nunca automático). Detecta el foco de cada foto en el
 // móvil y encuadra su celda sobre él; "Deshacer" devuelve las vistas anteriores.
-// Solo se usa la proporción de cada celda, que no cambia con el Tamaño: celdas sin escalar.
+// El corte inteligente encuadra según la proporción de cada celda, que el Tamaño puede cambiar algo: celdas ya escaladas.
 function smartCropCells() {
   const { width, height } = formatSize(canvasFormat(), 1000);
-  return currentCells(width, height);
+  const cells = currentCells(width, height);
+  if (!(state.collageScale > 0)) return cells;
+  const c = document.createElement('canvas');
+  c.width = width; c.height = height;
+  return scaledCells(cells, sceneXf(c));
 }
 function smartCropGroup() {
   const g = el('div', { class: 'group smartcrop' }, '<div class="lbl">Encuadre</div>');
