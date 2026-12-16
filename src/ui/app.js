@@ -25,6 +25,7 @@ import {
   panDeltaForDrag, clientToCanvas, exceedsTolerance, angleDelta, ROTATE_DEADZONE_DEG,
 } from './gestures.js';
 import { setupPwa } from './pwa.js';
+import { VIEW_FIT, clampViewport, toCollagePoint, viewMatrix, zoomPanView, panView, isViewFit, isDoubleTap } from './view.js';
 import { FILTERS } from '../core/filters.js';
 import { FRAMES, frameLayout } from '../core/frames.js';
 import {
@@ -123,10 +124,14 @@ function withPlaceholders(photos, count) {
 }
 
 /* ---------- Dibujo ---------- */
+// Tamaño lógico del collage en este lienzo. En Ampliar el lienzo es la pantalla y el collage se dibuja con la matriz de vista
+// en un espacio lógico propio (canvas._col); en el resto es el lienzo entero.
+const dims = (c) => (c._col ? c._col : { w: c.width, h: c.height });
 function drawOpts(canvas) {
-  const k = canvas.width / refWidth();
+  const { w: W, h: H } = dims(canvas);
+  const k = W / refWidth();
   return {
-    width: canvas.width, height: canvas.height,
+    width: W, height: H,
     gap: state.gap * k, radius: state.radius * k, refWidth: refWidth(), collageScale: state.collageScale,
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
@@ -150,6 +155,11 @@ function repaintWhenFontsLoad() {
   if (!ids.length || fontWait === ids.join()) return;
   fontWait = ids.join();
   ensureFonts(ids).then(() => { schedulePreview(false); });
+}
+// Tamaño de la vista previa dentro de Ajustes (la de Ampliar la dimensiona sizeExpanded).
+function sizePreview(c) {
+  if (isCarousel()) sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.36), canvasFormat());
+  else sizeCanvas(c, 340, Math.round(window.innerHeight * 0.36), state.format);
 }
 function sizeCanvas(canvas, cssMaxW, cssMaxH, format) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -209,6 +219,7 @@ function schedulePreview(refreshTiles = true) {
     const c = $('#preview');
     if (c) {
       repaintWhenFontsLoad();
+      if (expanded) { paintExpanded(c); return; }
       paint(c, styleById(state.styleId), state.photos, { preview: true, selected: selectedCell() });
       drawSeams(c);
       if (dragOverlay) drawDragOverlay(c);
@@ -221,12 +232,13 @@ function schedulePreview(refreshTiles = true) {
 function drawSeams(canvas, { numbers = true } = {}) {
   if (!isCarousel()) return;
   const ctx = canvas.getContext('2d');
-  const rects = sliceRects(state.slides, canvas.width, canvas.height);
-  const unit = Math.max(1, canvas.height / 150);
+  const { w: W, h: H } = dims(canvas);
+  const rects = sliceRects(state.slides, W, H);
+  const unit = Math.max(1, H / 150);
   ctx.save();
   ctx.setLineDash([5 * unit, 4 * unit]);
   rects.slice(1).forEach((r) => {
-    ctx.beginPath(); ctx.moveTo(r.x, 0); ctx.lineTo(r.x, canvas.height);
+    ctx.beginPath(); ctx.moveTo(r.x, 0); ctx.lineTo(r.x, H);
     ctx.lineWidth = 3.2 * unit; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.stroke();
     ctx.lineWidth = 1.4 * unit; ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.stroke();
   });
@@ -252,14 +264,16 @@ let gestureTimer = 0;
 // Celdas tal como se ven en la vista previa (con el Tamaño aplicado): para saber qué foto está bajo el dedo, moverla, girarla
 // y para el arrastre. Son las mismas que dibuja renderCollage, así que los gestos de cada foto no necesitan más cuentas.
 function previewCells(canvas) {
-  return scaledCells(currentCells(canvas.width, canvas.height), sceneXf(canvas));
+  const { w, h } = dims(canvas);
+  return scaledCells(currentCells(w, h), sceneXf(canvas));
 }
 function drawDragOverlay(canvas) {
   const ctx = canvas.getContext('2d');
   const cells = previewCells(canvas);
   const { from, to, x, y } = dragOverlay;
-  const lw = Math.max(2, canvas.width / 140);
-  const r = Math.max(0, state.radius * (canvas.width / refWidth()));
+  const cw = dims(canvas).w;
+  const lw = Math.max(2, cw / 140);
+  const r = Math.max(0, state.radius * (cw / refWidth()));
   const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
   ctx.save();
   if (cells[from]) { path(cells[from]); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); }
@@ -270,7 +284,7 @@ function drawDragOverlay(canvas) {
   }
   const photo = state.photos[cellPhotoIdx()[from]];
   if (photo && photo.bitmap) {
-    const w = canvas.width * 0.26, h = w * 1.2;
+    const w = cw * 0.26, h = w * 1.2;
     const gx = x - w / 2, gy = y - h / 2;
     ctx.globalAlpha = 0.92;
     ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = lw * 5; ctx.shadowOffsetY = lw * 2;
@@ -285,11 +299,92 @@ function drawDragOverlay(canvas) {
   ctx.restore();
 }
 
+/* ---------- Ampliar: editar a pantalla completa ---------- */
+// La vista (zoom y desplazamiento) es solo de interfaz: no se guarda y no toca el collage. El lienzo ocupa la pantalla y el
+// collage se dibuja dentro con la matriz de vista; los gestos reciben los toques ya convertidos a coordenadas del collage.
+let expanded = null; // { overlay, wrap, panelNext } mientras está abierto
+let viewState = VIEW_FIT;
+let lastTap = null; // último toque corto sobre el fondo (doble toque = ver todo)
+const screenSize = (c) => ({ w: c.width, h: c.height });
+function sizeExpanded(c, holder) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2); // tope: 2x la pantalla, para no gastar memoria
+  const cssW = Math.max(1, holder.clientWidth), cssH = Math.max(1, holder.clientHeight);
+  c.style.width = `${cssW}px`; c.style.height = `${cssH}px`;
+  c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr);
+  const { width, height } = formatSize(isCarousel() ? canvasFormat() : state.format, 1000);
+  const m = 10 * dpr;
+  const k = Math.min((c.width - 2 * m) / width, (c.height - 2 * m) / height);
+  c._col = { w: Math.round(width * k), h: Math.round(height * k) };
+  viewState = clampViewport(viewState, screenSize(c), c._col);
+}
+function paintExpanded(c) {
+  const ctx = c.getContext('2d');
+  const S = screenSize(c), C = dims(c);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#16171A';
+  ctx.fillRect(0, 0, S.w, S.h);
+  ctx.save();
+  ctx.setTransform(...viewMatrix(viewState, S, C));
+  ctx.beginPath(); ctx.rect(0, 0, C.w, C.h); ctx.clip();
+  paint(c, styleById(state.styleId), state.photos, { preview: true, selected: selectedCell() });
+  drawSeams(c);
+  if (dragOverlay) drawDragOverlay(c);
+  ctx.restore();
+}
+function openExpanded() {
+  const c = $('#preview');
+  if (expanded || !c || state.step !== 3) return;
+  const overlay = el('section', { class: 'expand', role: 'dialog', 'aria-label': 'Editar a pantalla completa' });
+  const done = el('button', { type: 'button', class: 'btn btn-primary expand-done', id: 'btn-expand-done' }, 'Listo');
+  done.addEventListener('click', () => closeExpanded());
+  const bar = el('div', { class: 'expand-bar' });
+  bar.append(el('p', { class: 'expand-hint' }, 'Pellizca en el fondo para acercar. Doble toque en el fondo: ver todo.'), done);
+  const holder = el('div', { class: 'expand-holder' });
+  const dock = el('div', { class: 'expand-dock' });
+  const panel = $('#photo-panel');
+  expanded = { overlay, wrap: c.parentNode, panelNext: panel ? panel.nextSibling : null, holder };
+  if (panel) dock.append(panel);
+  overlay.append(bar, holder, dock);
+  document.body.append(overlay);
+  holder.append(c);
+  viewState = VIEW_FIT; lastTap = null; gestureXf = null;
+  sizeExpanded(c, holder);
+  history.pushState({ ampliar: true }, '');
+  schedulePreview(false);
+  done.focus({ preventScroll: true });
+}
+function closeExpanded(fromPop = false) {
+  if (!expanded) return;
+  const e = expanded;
+  expanded = null;
+  const c = $('#preview');
+  const panel = $('#photo-panel');
+  if (c) { delete c._col; sizePreview(c); e.wrap.append(c); }
+  if (panel) { if (e.panelNext && e.panelNext.parentNode === stage) stage.insertBefore(panel, e.panelNext); else stage.append(panel); }
+  e.overlay.remove();
+  viewState = VIEW_FIT; lastTap = null; gestureXf = null;
+  if (!fromPop && history.state && history.state.ampliar) history.back();
+  schedulePreview(false);
+}
+window.addEventListener('popstate', () => closeExpanded(true)); // el botón Atrás cierra Ampliar sin salir de la app
+document.addEventListener('keydown', (e) => { if (expanded && e.key === 'Escape') closeExpanded(); });
+window.addEventListener('resize', () => {
+  const c = $('#preview');
+  if (!expanded || !c) return;
+  sizeExpanded(c, expanded.holder);
+  schedulePreview(false);
+});
+
 function attachGestures(canvas) {
   canvas.style.touchAction = 'none';
   const pointers = new Map(); // id -> { x, y, cx, cy } (lienzo y cliente)
   let g = { mode: 'idle', cell: -1 };
-  const pos = (e) => ({ ...clientToCanvas(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY), cx: e.clientX, cy: e.clientY });
+  // x, y: coordenadas del collage (deshace la vista de Ampliar antes que nada); sx, sy: de pantalla (para la propia vista).
+  const pos = (e) => {
+    const s = clientToCanvas(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY);
+    const c = expanded ? toCollagePoint(viewState, screenSize(canvas), dims(canvas), s.x, s.y) : s;
+    return { x: c.x, y: c.y, sx: s.x, sy: s.y, cx: e.clientX, cy: e.clientY };
+  };
   const reset = () => {
     gestureXf = null;
     clearTimeout(gestureTimer); gestureTimer = 0;
@@ -301,8 +396,9 @@ function attachGestures(canvas) {
   const two = () => [...pointers.values()].slice(0, 2);
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const ovPad = () => 10 * Math.max(1, canvas.width / 340); // margen táctil de los sellos pequeños
-  const ovHit = (p) => hitOverlay(state.overlays, p.x, p.y, canvas.width, canvas.height, ovPad());
+  const scr = (q) => ({ x: q.sx, y: q.sy });
+  const ovPad = () => 10 * Math.max(1, dims(canvas).w / 340); // margen táctil de los sellos pequeños
+  const ovHit = (p) => hitOverlay(state.overlays, p.x, p.y, dims(canvas).w, dims(canvas).h, ovPad());
   const setView = (view) => { state = { ...state, photos: setPhotoView(state.photos, cellPhotoIdx()[g.cell], view) }; schedulePreview(); };
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -323,7 +419,7 @@ function attachGestures(canvas) {
       if (idx < 0 || idx >= cellPhotoIdx().length) { // celda vacía o fuera: nada que mover; un toque quita la selección
         canvas.setPointerCapture(e.pointerId);
         pointers.set(e.pointerId, p);
-        g = { mode: 'void', cell: -1, startCx: p.cx, startCy: p.cy };
+        g = { mode: 'void', cell: -1, startCx: p.cx, startCy: p.cy, lastS: scr(p), viewMoved: false };
         return;
       }
       canvas.setPointerCapture(e.pointerId);
@@ -343,6 +439,12 @@ function attachGestures(canvas) {
         if (navigator.vibrate) navigator.vibrate(12);
         schedulePreview();
       }, onMap ? FEATURE_PRESS_MS : LONG_PRESS_MS);
+    } else if (pointers.size === 1 && g.mode === 'void' && expanded) {
+      // Dos dedos que empiezan fuera de las fotos: cambian la vista (zoom y desplazamiento), nunca el collage.
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, p);
+      const [a, b] = two();
+      g.mode = 'viewpinch'; g.viewMoved = true; g.lastDist = dist(scr(a), scr(b)); g.lastMid = mid(scr(a), scr(b));
     } else if (pointers.size === 1 && g.mode === 'ov') {
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
@@ -363,17 +465,34 @@ function attachGestures(canvas) {
     const p = pos(e);
     pointers.set(e.pointerId, p);
     if (g.mode === 'ov') {
-      state = moveOverlay(state, g.ovId, (p.x - g.last.x) / canvas.width, (p.y - g.last.y) / canvas.height);
+      state = moveOverlay(state, g.ovId, (p.x - g.last.x) / dims(canvas).w, (p.y - g.last.y) / dims(canvas).h);
       g.last = p;
       schedulePreview(false);
       return;
     }
-    if (g.mode === 'void') return;
+    if (g.mode === 'void') {
+      if (expanded && pointers.size === 1 && (g.viewMoved || exceedsTolerance(g.startCx, g.startCy, p.cx, p.cy))) {
+        g.viewMoved = true; // un dedo sobre el fondo desplaza la vista
+        viewState = panView(viewState, screenSize(canvas), dims(canvas), p.sx - g.lastS.x, p.sy - g.lastS.y);
+        g.lastS = scr(p);
+        schedulePreview(false);
+      }
+      return;
+    }
+    if (g.mode === 'viewpinch') {
+      const [a, b] = two();
+      const m = mid(scr(a), scr(b)), dd = dist(scr(a), scr(b));
+      const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
+      viewState = zoomPanView(viewState, screenSize(canvas), dims(canvas), ratio, g.lastMid, m);
+      g.lastDist = dd; g.lastMid = m;
+      schedulePreview(false);
+      return;
+    }
     if (g.mode === 'ovpinch') {
       const [a, b] = two();
       const m = mid(a, b), dd = dist(a, b);
       const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
-      state = moveOverlay(scaleOverlay(state, g.ovId, ratio), g.ovId, (m.x - g.lastMid.x) / canvas.width, (m.y - g.lastMid.y) / canvas.height);
+      state = moveOverlay(scaleOverlay(state, g.ovId, ratio), g.ovId, (m.x - g.lastMid.x) / dims(canvas).w, (m.y - g.lastMid.y) / dims(canvas).h);
       g.lastDist = dd; g.lastMid = m;
       schedulePreview(false);
       return;
@@ -427,9 +546,22 @@ function attachGestures(canvas) {
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (g.mode === 'void') {
-      const moved = exceedsTolerance(g.startCx, g.startCy, e.clientX, e.clientY);
+      const moved = g.viewMoved || exceedsTolerance(g.startCx, g.startCy, e.clientX, e.clientY);
       reset();
-      if (!moved) setSelection(null);
+      if (!moved) {
+        const cur = { t: performance.now(), x: e.clientX, y: e.clientY };
+        if (expanded && isDoubleTap(lastTap, cur)) { // doble toque en el fondo: vuelve a ver el collage entero
+          lastTap = null;
+          viewState = VIEW_FIT;
+          schedulePreview(false);
+        } else {
+          lastTap = cur;
+          setSelection(null);
+        }
+      }
+    } else if (g.mode === 'viewpinch') {
+      if (pointers.size === 1) { g.mode = 'void'; g.lastS = scr([...pointers.values()][0]); g.viewMoved = true; }
+      else reset();
     } else if (g.mode === 'pending') {
       // Toque corto sin moverse (antes de la pulsación larga): selecciona la foto para el panel Giro.
       const photo = state.photos[cellPhotoIdx()[g.cell]];
@@ -464,6 +596,13 @@ function attachGestures(canvas) {
       reset();
     }
   };
+  canvas.addEventListener('wheel', (e) => { // ordenador: la rueda acerca o aleja la vista en Ampliar
+    if (!expanded) return;
+    e.preventDefault();
+    const s = clientToCanvas(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY);
+    viewState = zoomPanView(viewState, screenSize(canvas), dims(canvas), Math.exp(-e.deltaY * 0.0015), s, s);
+    schedulePreview(false);
+  }, { passive: false });
   canvas.addEventListener('pointerup', finish);
   canvas.addEventListener('pointercancel', reset);
   canvas.addEventListener('lostpointercapture', (e) => {
@@ -640,6 +779,7 @@ function renderStep() {
   if (inProjects) return;
   syncPalette();
   clearTimeout(gestureTimer); gestureTimer = 0; dragOverlay = null;
+  if (expanded) closeExpanded();
   stage.innerHTML = '';
   [stepEstilo, stepFotos, stepAjustes, stepExportar][state.step - 1]();
 }
@@ -1180,11 +1320,13 @@ function mapGroup() {
 function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
-  if (isCarousel()) sizeCanvas(c, Math.min(window.innerWidth - 48, 640), Math.round(window.innerHeight * 0.36), canvasFormat());
-  else sizeCanvas(c, 340, Math.round(window.innerHeight * 0.36), state.format);
+  sizePreview(c);
   attachGestures(c);
   wrap.append(c);
   stage.append(wrap);
+  const ex = el('button', { type: 'button', class: 'btn btn-quiet btn-expand', id: 'btn-expand' }, 'Ampliar para editar');
+  ex.addEventListener('click', openExpanded);
+  stage.append(ex);
   if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
   stage.append(photoPanel());
   const mg = mapGroup();
