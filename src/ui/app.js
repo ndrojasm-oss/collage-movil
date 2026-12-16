@@ -25,7 +25,7 @@ import {
   panDeltaForDrag, clientToCanvas, exceedsTolerance, angleDelta, ROTATE_DEADZONE_DEG,
 } from './gestures.js';
 import { setupPwa } from './pwa.js';
-import { VIEW_FIT, clampViewport, toCollagePoint, viewMatrix, zoomPanView, panView, isViewFit, isDoubleTap } from './view.js';
+import { VIEW_FIT, clampViewport, toCollagePoint, viewMatrix, zoomPanView, panView, isDoubleTap } from './view.js';
 import { FILTERS } from '../core/filters.js';
 import { FRAMES, frameLayout } from '../core/frames.js';
 import {
@@ -272,7 +272,8 @@ function drawDragOverlay(canvas) {
   const cells = previewCells(canvas);
   const { from, to, x, y } = dragOverlay;
   const cw = dims(canvas).w;
-  const lw = Math.max(2, cw / 140);
+  const zoom = expanded && viewState && viewState.zoom > 1 ? viewState.zoom : 1; // el fantasma se ve del mismo tamaño en pantalla
+  const lw = Math.max(2, cw / 140) / zoom;
   const r = Math.max(0, state.radius * (cw / refWidth()));
   const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
   ctx.save();
@@ -284,7 +285,7 @@ function drawDragOverlay(canvas) {
   }
   const photo = state.photos[cellPhotoIdx()[from]];
   if (photo && photo.bitmap) {
-    const w = cw * 0.26, h = w * 1.2;
+    const w = (cw * 0.26) / zoom, h = w * 1.2;
     const gx = x - w / 2, gy = y - h / 2;
     ctx.globalAlpha = 0.92;
     ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = lw * 5; ctx.shadowOffsetY = lw * 2;
@@ -338,7 +339,13 @@ function openExpanded() {
   const done = el('button', { type: 'button', class: 'btn btn-primary expand-done', id: 'btn-expand-done' }, 'Listo');
   done.addEventListener('click', () => closeExpanded());
   const bar = el('div', { class: 'expand-bar' });
-  bar.append(el('p', { class: 'expand-hint' }, 'Pellizca en el fondo para acercar. Doble toque en el fondo: ver todo.'), done);
+  const fitBtn = el('button', { type: 'button', class: 'btn btn-quiet expand-fit', id: 'btn-expand-fit' }, 'Ver todo');
+  fitBtn.addEventListener('click', () => {
+    viewState = VIEW_FIT; lastTap = null;
+    const cv = $('#preview');
+    if (cv && expanded) paintExpanded(cv);
+  });
+  bar.append(el('p', { class: 'expand-hint' }, 'Pellizca en el fondo para acercar. «Ver todo» vuelve a la vista completa.'), fitBtn, done);
   const holder = el('div', { class: 'expand-holder' });
   const dock = el('div', { class: 'expand-dock' });
   const panel = $('#photo-panel');
@@ -1177,7 +1184,8 @@ function smartCropCells() {
   const cells = currentCells(width, height);
   if (!(state.collageScale > 0)) return cells;
   const c = document.createElement('canvas');
-  c.width = width; c.height = height;
+  c.width = 1; c.height = 1; // solo se mide texto: el tamaño real va en _col (dims() lo respeta)
+  c._col = { w: width, h: height };
   return scaledCells(cells, sceneXf(c));
 }
 function smartCropGroup() {

@@ -404,7 +404,10 @@ export function undoSmartCrop(state) {
     if (!byId.has(p.id)) return p;
     const { view, ...rest } = p;
     const old = byId.get(p.id);
-    return old ? { ...rest, view: old } : rest;
+    const rotate = normalizeRotate(view && view.rotate); // el giro de ahora manda: solo se deshace el encuadre
+    if (!old) return rotate ? { ...rest, view: { zoom: 1, panX: 0, panY: 0, rotate } } : rest;
+    const { rotate: _gone, ...frame } = old;
+    return { ...rest, view: rotate ? { ...frame, rotate } : frame };
   });
   return { ...state, photos, smartCropUndo: null };
 }

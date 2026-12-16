@@ -625,8 +625,22 @@ test('Corte inteligente y su Deshacer conservan el giro', () => {
   const r2 = applySmartCrop(setPhotoRotation(r, 'a', 40), [{ x: 0.5, y: 0.4, w: 0.1, h: 0.15 }, null], cells);
   assert.equal(r2.photos[0].view.rotate, 40);
   const u = undoSmartCrop(r2);
-  assert.deepEqual(u.photos[0].view, { zoom: 1.5, panX: 0.2, panY: 0, rotate: 25 });
+  assert.deepEqual(u.photos[0].view, { zoom: 1.5, panX: 0.2, panY: 0, rotate: 40 }); // encuadre original, giro actual
   assert.equal(u.photos[1].view.rotate, -90);
+});
+
+test('Deshacer el corte inteligente conserva el giro aplicado después', () => {
+  const s = addPhotos(createState(BUILTIN_STYLES), [
+    { id: 'a', width: 4000, height: 3000 },
+    { id: 'b', width: 4000, height: 3000, view: { zoom: 1.5, panX: 0.2, panY: 0, rotate: 25 } },
+  ]);
+  const cells = [{ w: 400, h: 600 }, { w: 400, h: 600 }];
+  const r = applySmartCrop(s, [{ x: 0.02, y: 0.4, w: 0.1, h: 0.15 }, { x: 0.5, y: 0.4, w: 0.1, h: 0.15 }], cells);
+  const turned = setPhotoRotation(setPhotoRotation(r, 'a', 30), 'b', 0);
+  const u = undoSmartCrop(turned);
+  assert.equal(u.photos[0].view.rotate, 30, 'sin vista original: queda el giro nuevo');
+  assert.equal(u.photos[0].view.zoom, 1);
+  assert.deepEqual(u.photos[1].view, { zoom: 1.5, panX: 0.2, panY: 0 }, 'giro quitado después: no vuelve el viejo');
 });
 
 import { setCollageScale } from '../src/ui/steps.js';
