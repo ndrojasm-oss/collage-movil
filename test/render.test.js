@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderCollage } from '../src/ui/render.js';
+import { renderCollage, collageTransformFor } from '../src/ui/render.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
 import { INSPIRED_STYLES } from '../src/styles/inspirados.js';
 
@@ -1004,5 +1004,36 @@ test('un mapa crece por igual hasta llenar el ancho o el alto libre y cabe en el
     const hb = Math.max(...ub.map((x) => x.y1)) - Math.min(...ub.map((x) => x.y0));
     assert.ok(Math.abs(wb / wa - hb / ha) < 0.01, 'escala igual en x e y');
     assert.ok(wb >= wa - 0.5 && hb >= ha - 0.5);
+  }
+});
+
+test('mapa de España con Tamaño al máximo: silueta, islas y recuadro de Canarias caben y no pisan el título', async () => {
+  const { shapeRect: sRect, shapeInsetRect: sInset } = await import('../src/core/mosaic.js');
+  const { shapePath: sPath } = await import('../src/core/geo.js');
+  const { COUNTRIES: C } = await import('../src/data/countries.js');
+  const { mapRect: mRect } = await import('../src/core/zoomfit.js');
+  const spain = INSPIRED_STYLES.find((s) => s.shape && s.shape.country === 'espana');
+  const col = INSPIRED_STYLES.find((s) => s.shape && s.shape.country === 'colombia');
+  assert.ok(spain && col);
+  for (const [style, country] of [[spain, 'espana'], [col, 'colombia']]) {
+    for (const fmt of ['4:5', '9:16']) {
+      for (const n of [3, 8]) {
+        const [W, H] = dims(null, fmt);
+        const o = { ...base, width: W, height: H, text: LONGT, collageScale: 1 };
+        const c = matCtx(); renderCollage(c, style, photosFor(n), o);
+        const xf = collageTransformFor(matCtx(), style, photosFor(n), o);
+        const where = `${country} ${fmt} n=${n} s=${xf.sx.toFixed(3)}`;
+        const rect = sRect(style, W, H);
+        const pts = sPath(C[country], mRect(rect, xf)).flat();
+        for (const [x, y] of pts) assert.ok(x >= -0.5 && y >= -0.5 && x <= W + 0.5 && y <= H + 0.5, `${where}: punto fuera (${x.toFixed(0)},${y.toFixed(0)})`);
+        const ins = sInset(style, W, H);
+        if (ins) {
+          const m = mRect(ins, xf);
+          assert.ok(m.x >= -0.5 && m.y >= -0.5 && m.x + m.w <= W + 0.5 && m.y + m.h <= H + 0.5, `${where}: recuadro fuera`);
+          const b = { x0: m.x, y0: m.y, x1: m.x + m.w, y1: m.y + m.h };
+          for (const t of c.boxes.text) assert.ok(!hit(b, t), `${where}: recuadro pisa un texto`);
+        }
+      }
+    }
   }
 });

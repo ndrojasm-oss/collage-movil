@@ -347,6 +347,9 @@ function sceneGeometry(ctx, scene, photos, opts) {
       if (r) rects.push(rotatedBounds(r, rot, c.x + c.w / 2, c.y + c.h / 2));
     }
   });
+  // Silueta (con sus islas) y recuadro de Canarias también se llevan por el mapa: cuentan como parte de las fotos.
+  const shapeBoxes = shaped ? [shapeRect(style, W, H), shapeInsetRect(style, W, H)].filter((r) => r && r.w > 0 && r.h > 0) : [];
+  for (const r of shapeBoxes) rects.push(r);
   const measured = decor.map((d) => {
     if (d.type === 'text') { const b = decorBox(ctx, d, W, H, text, opts.fonts); return b ? { rects: [b] } : null; }
     if (d.type === 'rule' && isNum(d.x) && isNum(d.y) && isNum(d.w) && d.w > 0) {
@@ -373,6 +376,7 @@ function sceneGeometry(ctx, scene, photos, opts) {
         if (r) actual.push(rotatedBounds(mapRect(r, xf), rot, m.x + m.w / 2, m.y + m.h / 2));
       }
     });
+    for (const r of shapeBoxes) actual.push(mapRect(r, xf));
     return actual.every((r) => r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= W + 0.5 && r.y + r.h <= H + 0.5);
   };
   const plan = planScene({ W, H, t, rects, decor: measured, uniform: shaped, fits });
