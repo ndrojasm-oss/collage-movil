@@ -77,3 +77,9 @@ test('syncPacks instala todo packs/ sin omitir nada', async () => {
   assert.deepEqual(r.skipped, []);
   assert.deepEqual(r.added.sort(), allStyles.map(({ s }) => s.id).sort());
 });
+
+test('ningún estilo de pack repite la geometría de celdas de un estilo incluido', () => {
+  const key = (s) => JSON.stringify(s.cells.map((c) => [c.x, c.y, c.w, c.h].map((n) => Math.round(n * 100) / 100)));
+  const builtin = new Map([...BUILTIN_STYLES, ...CAROUSEL_STYLES].map((s) => [key(s), s.id]));
+  for (const { s } of allStyles) assert.ok(!builtin.has(key(s)), `${s.id} copia la geometría de ${builtin.get(key(s))}`);
+});
