@@ -4,8 +4,9 @@ import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from './filters.js';
 import { clampView } from './fit.js';
+import { isFontId } from './fonts.js';
 import {
-  createState, FORMATS, SLIDE_COUNTS, CAROUSEL_FORMAT, stylesForFormat, carouselStylesFor,
+  createState, FONT_SLOTS, FORMATS, SLIDE_COUNTS, CAROUSEL_FORMAT, stylesForFormat, carouselStylesFor,
 } from '../ui/steps.js';
 
 export const PROJECT_VERSION = 1;
@@ -44,6 +45,7 @@ export function serializeState(state) {
     autoPalette: !!s.autoPalette,
     filter: s.filter ? { id: s.filter.id, intensity: s.filter.intensity } : undefined,
     text: s.text ? { title: s.text.title, subtitle: s.text.subtitle } : undefined,
+    fonts: s.fonts ? { ...s.fonts } : {},
     caption: s.caption ? { enabled: !!s.caption.enabled, place: s.caption.place } : undefined,
     photos: (s.photos || []).map((p) => {
       const out = { id: p.id, width: p.width, height: p.height };
@@ -97,6 +99,9 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
     : { ...base.filter };
   const t = isObj(d.text) ? d.text : {};
   state.text = { title: str(t.title, ''), subtitle: str(t.subtitle, '') };
+  const fo = isObj(d.fonts) ? d.fonts : {};
+  state.fonts = {};
+  for (const slot of FONT_SLOTS) if (isFontId(fo[slot])) state.fonts[slot] = fo[slot];
   const c = isObj(d.caption) ? d.caption : {};
   state.caption = { enabled: c.enabled === true, place: str(c.place, '') };
 

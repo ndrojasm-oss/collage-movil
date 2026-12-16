@@ -6,6 +6,7 @@
 // Formato del índice (packs/packs.json):  { "packs": [ { "url": "viajes.json" } ] }
 // Formato de un pack (packs/viajes.json): { "id", "name", "version", "styles": [ estilo, ... ] }
 import { validateStyle } from './style.js';
+import { isDecorFont } from './fonts.js';
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
 
@@ -34,7 +35,9 @@ export function sanitizeStyle(s) {
   if ('slides' in s) out.slides = s.slides;
   if (Array.isArray(s.decor)) {
     // Solo objetos simples; el renderizador ignora lo desconocido. JSON ida y vuelta: sin prototipos ni funciones.
-    out.decor = s.decor.filter(isObj).slice(0, MAX_DECOR).map((d) => JSON.parse(JSON.stringify(d)));
+    out.decor = s.decor.filter(isObj).slice(0, MAX_DECOR).map((d) => JSON.parse(JSON.stringify(d)))
+      // Solo 'serif', 'sans' o ids de FONTS; el resto se descarta aunque validateStyle ya lo rechaza.
+      .map((d) => (d.type === 'text' && 'font' in d && !isDecorFont(d.font) ? (({ font, ...rest }) => rest)(d) : d));
   }
   return out;
 }

@@ -305,3 +305,15 @@ test('captionText con la lista completa de estilos (packs incluidos) excluye las
   s = setCaption(s, { enabled: true });
   assert.equal(captionText(s, [...ALL_STYLES, pack]), 'del 11 al 12 de agosto de 2026');
 });
+
+test('setFont fija la letra por ranura; "" o id desconocido la quitan o se ignoran; no muta', async () => {
+  const { setFont } = await import('../src/ui/steps.js');
+  const s0 = createState(BUILTIN_STYLES);
+  assert.deepEqual(s0.fonts, {});
+  const s1 = setFont(s0, 'title', 'pacifico');
+  assert.deepEqual(s1.fonts, { title: 'pacifico' });
+  assert.deepEqual(s0.fonts, {});
+  assert.deepEqual(setFont(s1, 'title', null).fonts, {});
+  assert.equal(setFont(s1, 'title', 'inventada'), s1);
+  assert.equal(setFont(s1, 'caption', 'caveat'), s1);
+});

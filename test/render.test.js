@@ -363,3 +363,24 @@ test('un texto que ya cabe conserva su tamaño', () => {
   const ctx = fakeCtx(); renderCollage(ctx, st, [photo()], { ...base, text: { title: '', subtitle: 'Hola', caption: '' } });
   assert.equal(textRuns(ctx)[0].px, Math.round(0.03 * 1080));
 });
+
+test('drawDecor usa la familia de la letra elegida por el usuario antes que la del estilo', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.1, size: 0.05, font: 'sans', align: 'center' }] };
+  const run = (opts) => { const ctx = fakeCtx(); renderCollage(ctx, st, [], { ...base, text: { title: 'Hola' }, ...opts }); return ctx.calls.find((c) => c[0] === 'fillText'); };
+  assert.match(run({})[4], /Inter/);
+  assert.match(run({ fonts: { title: 'pacifico' } })[4], /Pacifico/);
+  assert.match(run({ fonts: { subtitle: 'pacifico' } })[4], /Inter/); // otra ranura: no afecta
+  assert.match(run({ fonts: { title: 'inventada' } })[4], /Inter/);  // desconocida: manda el estilo
+});
+
+test('un título largo en pacifico se encoge para caber', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.1, size: 0.08, font: 'serif', align: 'center' }] };
+  const ctx = fakeCtx();
+  const title = 'Vacaciones de verano en la costa con toda la familia';
+  renderCollage(ctx, st, [], { ...base, text: { title }, fonts: { title: 'pacifico' } });
+  const f = ctx.calls.find((c) => c[0] === 'fillText');
+  assert.match(f[4], /Pacifico/);
+  const px = Number(/(\d+)px/.exec(f[4])[1]);
+  assert.ok(px < Math.round(0.08 * 1080));
+  assert.ok(title.length * 0.5 * px <= 1080 * 0.98);
+});

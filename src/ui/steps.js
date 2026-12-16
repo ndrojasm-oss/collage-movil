@@ -5,6 +5,7 @@ import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
 import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
+import { isFontId } from '../core/fonts.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -31,6 +32,7 @@ export function createState(styles = BUILTIN_STYLES) {
     palette: null,      // { background, frame, text } calculada de las fotos
     filter: { id: 'ninguno', intensity: 1 },
     text: { title: '', subtitle: '' },
+    fonts: {},          // letra elegida por ranura ({ title?, subtitle? }); vacío = la del estilo
     caption: { enabled: false, place: '' }, // pie con fecha y lugar (opcional)
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
@@ -143,6 +145,17 @@ export function setFilter(state, id, intensity) {
 
 export function setText(state, slot, value) {
   return { ...state, text: { ...state.text, [slot]: value } };
+}
+
+// Letra del título o del subtítulo. null/'' = la del estilo; un id desconocido o una ranura ajena no cambian nada.
+export const FONT_SLOTS = ['title', 'subtitle'];
+export function setFont(state, slot, id) {
+  if (!FONT_SLOTS.includes(slot)) return state;
+  const fonts = { ...(state.fonts || {}) };
+  if (id == null || id === '') delete fonts[slot];
+  else if (isFontId(id)) fonts[slot] = id;
+  else return state;
+  return { ...state, fonts };
 }
 
 export function formatSize(format, longSide = 1080) {

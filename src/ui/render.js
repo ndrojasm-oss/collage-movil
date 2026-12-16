@@ -14,6 +14,7 @@
 //   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
+// opts.fonts = { title?, subtitle? }: id de FONTS elegido por el usuario para esa ranura (manda sobre la letra del estilo).
 // opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas? }
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
@@ -110,7 +111,7 @@ function drawLayer(ctx, style, photos, opts, part) {
     ctx.restore();
   });
 
-  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text));
+  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text, opts.fonts));
   ctx.restore();
 }
 

@@ -1,3 +1,5 @@
+import { isDecorFont } from './fonts.js';
+
 const EPS = 1e-6;
 const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 
@@ -23,6 +25,13 @@ export function validateStyle(style) {
     errors.push('slides debe ser un entero entre 2 y 4');
   }
   if ('decor' in style && !Array.isArray(style.decor)) errors.push('decor debe ser una lista');
+  else if (Array.isArray(style.decor)) {
+    style.decor.forEach((d, i) => {
+      if (d && typeof d === 'object' && d.type === 'text' && 'font' in d && !isDecorFont(d.font)) {
+        errors.push(`decor ${i}: font debe ser serif, sans o una letra incluida`);
+      }
+    });
+  }
   if (!Array.isArray(style.cells) || style.cells.length < 1) {
     errors.push('se necesita al menos 1 celda');
   } else if (style.cells.length > MAX_CELLS) {

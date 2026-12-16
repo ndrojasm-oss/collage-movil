@@ -476,3 +476,17 @@ test('pagehide: sin guardado pendiente se liberan las fotos de inmediato; un gua
   assert.equal(released, 2);
   assert.equal(q.pending(), 0);
 });
+
+test('serializeState/restoreState conservan fonts y un proyecto antiguo sin fonts abre con {}', async () => {
+  const { setFont } = await import('../src/ui/steps.js');
+  let s = createState(BUILTIN_STYLES);
+  assert.deepEqual(s.fonts, {});
+  s = setFont(setFont(s, 'title', 'pacifico'), 'subtitle', 'caveat');
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.deepEqual(restoreState(data, [ph('a')]).fonts, { title: 'pacifico', subtitle: 'caveat' });
+  const old = { ...data }; delete old.fonts;
+  assert.deepEqual(restoreState(old, [ph('a')]).fonts, {});
+  // valores no válidos se descartan
+  assert.deepEqual(restoreState({ ...data, fonts: { title: 'comic', subtitle: 7, caption: 'caveat' } }, []).fonts, {});
+  assert.deepEqual(restoreState({ ...data, fonts: 'x' }, []).fonts, {});
+});

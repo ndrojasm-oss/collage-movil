@@ -1,7 +1,7 @@
 // Dibujo de elementos decorativos. Los packs no son de confianza: todo valor
 // se valida y lo desconocido o malformado se ignora en silencio.
-export const FONT_TITLE = "'Fraunces', Georgia, serif";
-export const FONT_BODY = "'Inter', system-ui, sans-serif";
+import { FONT_TITLE, FONT_BODY, fontFamily, fontById, isFontId } from '../core/fonts.js';
+export { FONT_TITLE, FONT_BODY };
 
 const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 const isObj = (d) => d !== null && typeof d === 'object' && !Array.isArray(d);
@@ -43,14 +43,18 @@ export function defaultCaptionSlot(background) {
 }
 
 /** Decoración global posterior a las fotos: text, rule, perforations. */
-export function drawDecor(ctx, d, W, H, text) {
+export function drawDecor(ctx, d, W, H, text, fonts) {
   if (d.type === 'text') {
     const str = SLOTS.includes(d.slot) ? text && text[d.slot] : null;
     if (typeof str !== 'string' || !str || !isNum(d.x) || !isNum(d.y)) return;
     const size = isNum(d.size) && d.size > 0 && d.size < 1 ? d.size : 0.04;
     const align = ALIGNS.includes(d.align) ? d.align : 'left';
-    const family = d.font === 'sans' ? FONT_BODY : FONT_TITLE;
-    const weight = d.slot === 'title' && d.font !== 'sans' ? '600 ' : '';
+    // La letra elegida por el usuario manda sobre la del estilo; una desconocida se ignora.
+    const chosen = fonts && isFontId(fonts[d.slot]) ? fonts[d.slot] : isFontId(d.font) ? d.font : null;
+    const family = chosen ? fontFamily(chosen) : d.font === 'sans' ? FONT_BODY : FONT_TITLE;
+    const lf = fontById(chosen);
+    const weight = lf ? `${lf.style === 'italic' ? 'italic ' : ''}${lf.weight} `
+      : d.slot === 'title' && d.font !== 'sans' ? '600 ' : '';
     const x = d.x * W;
     // Ningún texto se sale del lienzo: si es más ancho que el espacio, se encoge.
     const room = (align === 'left' ? W - x : align === 'right' ? x : Math.min(x, W - x) * 2) - W * 0.02;
