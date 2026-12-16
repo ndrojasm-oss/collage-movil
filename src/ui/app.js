@@ -963,13 +963,13 @@ function frameRow(preview) {
   const g = el('div', { class: 'group' }, '<div class="lbl">Marco</div>');
   const row = el('div', { class: 'frames', role: 'group', 'aria-label': 'Marco' });
   FRAMES.forEach((f) => {
-    const b = el('button', { type: 'button', class: 'ftile', 'data-frame': f.id, 'aria-pressed': String(state.exportFrame === f.id) });
+    const b = el('button', { type: 'button', class: 'frame-tile', 'data-frame': f.id, 'aria-pressed': String(state.exportFrame === f.id) });
     const box = el('span', { class: 'fpv' });
     box.append(frameThumb(f.id));
     b.append(box, el('span', { class: 'fnm' }, f.label));
     b.addEventListener('click', () => {
       state = setExportFrame(state, f.id);
-      row.querySelectorAll('.ftile').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      row.querySelectorAll('.frame-tile').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       paintExportPreview(preview);
     });
     row.append(b);
