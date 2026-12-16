@@ -704,3 +704,16 @@ test('más de 100 fotos: solo se dibujan 100', () => {
   renderCollage(ctx, PAIS_ES, photos(130), mapOpts);
   assert.equal(names(ctx).filter((x) => x === 'drawImage').length, 100);
 });
+
+test('mapa: la silueta lleva un tono suave de tierra y cada pieza su casilla en el color de fondo; con foto de fondo, no', () => {
+  const ctx = mapCtx();
+  renderCollage(ctx, PAIS_CO, photos(5), { ...mapOpts, background: '#EFEBE4' });
+  const fills = ctx.calls.filter((c) => c[0] === 'fillRect');
+  // fondo del lienzo, tierra (color de la decoración) y 5 casillas en el color de fondo
+  assert.equal(fills.length, 7);
+  assert.equal(fills[1][5], '#2E3035');
+  assert.ok(fills.slice(2).every((c) => c[5] === '#EFEBE4'));
+  const bd = mapCtx();
+  renderCollage(bd, { ...PAIS_CO, backdrop: { source: 'first', blur: 0 } }, photos(5), mapOpts);
+  assert.equal(bd.calls.filter((c) => c[0] === 'fillRect').length, 1);
+});

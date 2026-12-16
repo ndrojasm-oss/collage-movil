@@ -120,3 +120,11 @@ test('setPhotoView no muta y ignora índices inválidos', () => {
   assert.equal(out[0], src[0]);
   assert.deepEqual(setPhotoView(src, 9, { zoom: 2 }), src);
 });
+
+test('mapas: pulsación larga de ~450 ms para destacar y 10 px de tolerancia', async () => {
+  const { FEATURE_PRESS_MS, FEATURE_MOVE_PX, exceedsTolerance } = await import('../src/ui/gestures.js');
+  assert.equal(FEATURE_PRESS_MS, 450);
+  assert.equal(FEATURE_MOVE_PX, 10);
+  assert.equal(exceedsTolerance(0, 0, 6, 6, FEATURE_MOVE_PX), false);
+  assert.equal(exceedsTolerance(0, 0, 8, 7, FEATURE_MOVE_PX), true);
+});

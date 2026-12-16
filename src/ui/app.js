@@ -3,7 +3,8 @@ import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
-import { loadPhoto, downscaleSize } from '../core/photos.js';
+import { loadPhoto, downscaleSize, photoLoadSide } from '../core/photos.js';
+import { layoutCells, isShapeStyle, styleCapacity, pieceCount } from '../core/mosaic.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
   ProjectStoreError, createSaveQueue, releaseWhenSaved, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos, decodeProjectOverlays,
@@ -18,10 +19,9 @@ import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
 import { samplePhoto, forgetSamples, retainSamples } from './sample.js';
-import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import {
-  LONG_PRESS_MS, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
+  LONG_PRESS_MS, FEATURE_PRESS_MS, FEATURE_MOVE_PX, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
 import { setupPwa } from './pwa.js';
@@ -39,6 +39,7 @@ import {
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
+  toggleFeatured, shufflePhotos, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
@@ -78,6 +79,15 @@ const el = (tag, attrs = {}, html = '') => {
 };
 const styleById = (id) => { const all = allStyles(); return all.find((s) => s.id === id) || all[0]; };
 const isCarousel = () => state.mode === 'carrusel';
+// ¿El estilo actual es un mapa (Colombia, España)? Ahí las piezas salen del número de fotos (core/mosaic.js).
+const mapStyle = () => !isCarousel() && isShapeStyle(styleById(state.styleId));
+// Índices (dentro de las fotos de las celdas) de las fotos destacadas.
+function featuredIdx(cellPhotos) {
+  const out = new Set();
+  const f = state.featured;
+  if (f && f.size) cellPhotos.forEach((p, i) => { if (p && f.has(p.id)) out.add(i); });
+  return out;
+}
 // Ancho de referencia de gap y esquinas: una lámina (1080 px); la franja mide slides veces eso.
 const refWidth = () => REF_WIDTH * (isCarousel() ? state.slides : 1);
 // Formato del lienzo que se dibuja: la franja entera en carrusel ("12:5" para 3 láminas 4:5).
@@ -156,10 +166,19 @@ function paint(canvas, style, photos, extra = {}) {
   const sp = splitBackdrop(style, photos, state.backdropPhotoId);
   let cells = sp.cells, backdrop = sp.backdrop;
   if (pad) {
-    cells = withPlaceholders(cells, style.cells.length);
+    cells = withPlaceholders(cells, pieceCount(style, cells.length));
     if (style.backdrop && !backdrop) backdrop = placeholders[1];
   }
-  renderCollage(ctx, style, cells, { ...drawOpts(canvas), backdropPhoto: backdrop, ...rest });
+  const featured = isShapeStyle(style) ? featuredIdx(cells) : undefined;
+  renderCollage(ctx, style, cells, { ...drawOpts(canvas), backdropPhoto: backdrop, featured, ...rest });
+}
+// Celdas en píxeles del estilo actual en un lienzo W x H (en los mapas, las piezas para las fotos de ahora).
+// Gestos, arrastre, encuadre por foto y corte inteligente usan esta misma lista.
+function currentCells(W, H) {
+  const style = styleById(state.styleId);
+  const k = W / refWidth();
+  const sp = splitBackdrop(style, state.photos, state.backdropPhotoId);
+  return layoutCells(style, W, H, { gap: state.gap * k, count: sp.cells.length, featured: featuredIdx(sp.cells) });
 }
 // Índice en state.photos de la foto de cada celda del estilo actual (la foto de fondo elegida no ocupa celda).
 const cellPhotoIdx = () => splitBackdrop(styleById(state.styleId), state.photos, state.backdropPhotoId).indices;
@@ -213,8 +232,7 @@ let dragOverlay = null; // { from, to, x, y } en píxeles de lienzo mientras se 
 let gestureTimer = 0;
 
 function previewCells(canvas) {
-  const k = canvas.width / refWidth();
-  return computeCells(styleById(state.styleId), canvas.width, canvas.height, { gap: state.gap * k });
+  return currentCells(canvas.width, canvas.height);
 }
 function drawDragOverlay(canvas) {
   const ctx = canvas.getContext('2d');
@@ -283,15 +301,21 @@ function attachGestures(canvas) {
       if (idx < 0 || idx >= cellPhotoIdx().length) return; // celda vacía o fuera: nada que mover
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
+      const onMap = mapStyle();
       g = { mode: 'pending', cell: idx, startCx: p.cx, startCy: p.cy, last: p };
       gestureTimer = setTimeout(() => {
         gestureTimer = 0;
         if (g.mode !== 'pending' || !canvas.isConnected) return;
+        if (onMap) { // mapas: soltar ahora destaca la foto; moverse más de 10 px la arrastra
+          g.mode = 'hold';
+          if (navigator.vibrate) navigator.vibrate(12);
+          return;
+        }
         g.mode = 'drag';
         dragOverlay = { from: g.cell, to: g.cell, x: g.last.x, y: g.last.y };
         if (navigator.vibrate) navigator.vibrate(12);
         schedulePreview();
-      }, LONG_PRESS_MS);
+      }, onMap ? FEATURE_PRESS_MS : LONG_PRESS_MS);
     } else if (pointers.size === 1 && g.mode === 'ov') {
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
@@ -334,6 +358,15 @@ function attachGestures(canvas) {
       }
       return;
     }
+    if (g.mode === 'hold') {
+      g.last = p;
+      if (exceedsTolerance(g.startCx, g.startCy, p.cx, p.cy, FEATURE_MOVE_PX)) {
+        g.mode = 'drag';
+        dragOverlay = { from: g.cell, to: hitCell(cells, p.x, p.y), x: p.x, y: p.y };
+        schedulePreview();
+      }
+      return;
+    }
     if (g.mode === 'drag') {
       g.last = p;
       dragOverlay = { from: g.cell, to: hitCell(cells, p.x, p.y), x: p.x, y: p.y };
@@ -360,6 +393,10 @@ function attachGestures(canvas) {
       g.mode = 'ov'; g.last = [...pointers.values()][0];
     } else if (g.mode === 'ov' || g.mode === 'ovpinch') {
       if (pointers.size === 0) reset();
+    } else if (g.mode === 'hold') {
+      const photo = state.photos[cellPhotoIdx()[g.cell]];
+      reset();
+      if (photo) toggleFeaturedFromPreview(photo.id);
     } else if (g.mode === 'drag') {
       const to = dragOverlay ? dragOverlay.to : -1;
       const from = g.cell;
@@ -380,6 +417,27 @@ function attachGestures(canvas) {
   canvas.addEventListener('lostpointercapture', (e) => {
     if (pointers.has(e.pointerId)) reset(); // se perdió sin pointerup: abandonar sin intercambiar
   });
+}
+
+// Destacar desde la vista previa (pulsación larga en un mapa). Con 10 ya destacadas, aviso y nada más.
+function featuredNote() {
+  const n = state.featured ? state.featured.size : 0;
+  return n
+    ? `${n === 1 ? '1 foto destacada' : `${n} fotos destacadas`} (máximo ${MAX_FEATURED}). Mantén pulsada una foto para quitarla o destacar otra.`
+    : 'Mantén pulsada una foto para destacarla: ocupa una pieza más grande. Arrastra para cambiarla de sitio.';
+}
+function toggleFeaturedFromPreview(id) {
+  const next = toggleFeatured(state, id);
+  const msg = $('#featured-msg');
+  if (next === state) {
+    if (msg) msg.textContent = MSG_MAX_FEATURED;
+    notify(MSG_MAX_FEATURED);
+    return;
+  }
+  state = next;
+  if (msg) msg.textContent = featuredNote();
+  if (navigator.vibrate) navigator.vibrate(12);
+  schedulePreview();
 }
 
 /* ---------- Navegación ---------- */
@@ -456,7 +514,8 @@ function thumbCanvas(photo) {
 function stepFotos() {
   const n = state.photos.length;
   stage.append(el('p', { class: 'lead' }, 'Elige las fotos de tu collage. Se quedan en tu móvil: no se suben a ningún sitio.'));
-  const label = el('label', { class: 'dropzone' }, `${icon('plus')}<strong>${n ? 'Añadir más fotos' : 'Elegir fotos'}</strong><small>Puedes seleccionar varias a la vez</small>`);
+  const hint = mapStyle() ? 'Hasta 100 fotos en los mapas' : 'Puedes seleccionar varias a la vez';
+  const label = el('label', { class: 'dropzone' }, `${icon('plus')}<strong>${n ? 'Añadir más fotos' : 'Elegir fotos'}</strong><small>${hint}</small>`);
   const input = el('input', { type: 'file', accept: 'image/*', multiple: '', class: 'visually-hidden', id: 'file-input' });
   label.append(input);
   stage.append(label);
@@ -467,9 +526,12 @@ function stepFotos() {
     label.querySelector('strong').textContent = 'Cargando fotos…';
     const loaded = [];
     const failed = [];
+    const onMap = mapStyle();
     for (const f of files) {
+      if (files.length > 1) label.querySelector('strong').textContent = `Cargando fotos… ${loaded.length + failed.length + 1} de ${files.length}`;
       try {
-        const p = await loadPhoto(f);
+        // En los mapas (hasta 100 fotos) se abren más pequeñas para no agotar la memoria del móvil (core/photos.js).
+        const p = await loadPhoto(f, photoLoadSide(onMap, state.photos.length + loaded.length));
         const date = await readPhotoDate(f).catch(() => null);
         loaded.push({ id: newPhotoId(), name: f.name, ...p, ...(date ? { date } : {}) });
       } catch {
@@ -530,7 +592,8 @@ function styleCards(list, format, cardW, cardH) {
     drawSeams(c, { numbers: false });
     pv.append(c);
     card.append(pv);
-    card.append(el('div', { class: 'nm' }, `<b>${s.name}</b><i>${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}</i>`));
+    const count = isShapeStyle(s) ? 'de 1 a 100 fotos' : `${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}`;
+    card.append(el('div', { class: 'nm' }, `<b>${s.name}</b><i>${count}</i>`));
     card.addEventListener('click', () => go(isCarousel() ? setCarouselStyle(state, s.id, carouselList()) : setStyle(state, s.id, collageStyles())));
     li.append(card);
     ul.append(li);
@@ -781,8 +844,7 @@ function filterRow() {
 // móvil y encuadra su celda sobre él; "Deshacer" devuelve las vistas anteriores.
 function smartCropCells() {
   const { width, height } = formatSize(canvasFormat(), 1000);
-  const k = width / refWidth();
-  return computeCells(styleById(state.styleId), width, height, { gap: state.gap * k });
+  return currentCells(width, height);
 }
 function smartCropGroup() {
   const g = el('div', { class: 'group smartcrop' }, '<div class="lbl">Encuadre</div>');
@@ -796,7 +858,7 @@ function smartCropGroup() {
     btn.disabled = true; undo.disabled = true;
     msg.textContent = 'Buscando lo importante…';
     const ctx = { token: workToken, projectId: project.id, step: state.step };
-    const cellIdx = cellPhotoIdx().slice(0, styleById(state.styleId).cells.length);
+    const cellIdx = cellPhotoIdx().slice(0, styleCapacity(styleById(state.styleId)));
     const snapshot = cellIdx.map((i) => state.photos[i]);
     const found = new Map();
     for (const p of snapshot) found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
@@ -805,7 +867,7 @@ function smartCropGroup() {
     const foci = state.photos.map((p) => found.get(p.id) || null);
     const geom = smartCropCells();
     const cellOfPhoto = []; // celda de cada foto (la foto de fondo elegida no tiene)
-    cellPhotoIdx().forEach((pi, ci) => { cellOfPhoto[pi] = geom[ci]; });
+    cellPhotoIdx().forEach((pi, ci) => { if (geom[ci]) cellOfPhoto[pi] = geom[ci]; });
     const before = state;
     state = applySmartCrop(state, foci, cellOfPhoto);
     btn.disabled = false; undo.disabled = false;
@@ -906,6 +968,15 @@ function overlaysGroup() {
   g.append(msg);
   return g;
 }
+// Mapas: Mezclar y la ayuda de las destacadas.
+function mapGroup() {
+  if (!mapStyle()) return null;
+  const g = el('div', { class: 'group map-group' }, '<div class="lbl">Mapa</div>');
+  const btn = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-shuffle' }, 'Mezclar');
+  btn.addEventListener('click', () => { state = shufflePhotos(state, Math.random); schedulePreview(); });
+  g.append(btn, el('p', { class: 'note', id: 'featured-msg', role: 'status', 'aria-live': 'polite' }, featuredNote()));
+  return g;
+}
 function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
@@ -915,6 +986,8 @@ function stepAjustes() {
   wrap.append(c);
   stage.append(wrap);
   if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
+  const mg = mapGroup();
+  if (mg) stage.append(mg);
   stage.append(smartCropGroup());
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));

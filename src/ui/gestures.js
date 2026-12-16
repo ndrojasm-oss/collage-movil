@@ -3,6 +3,10 @@ import { clampView, fitCover, MIN_ZOOM, MAX_ZOOM } from '../core/fit.js';
 
 export const LONG_PRESS_MS = 400;
 export const MOVE_TOLERANCE_PX = 8;
+// Mapas: mantener pulsada una pieza ~450 ms y soltar sin moverla marca o desmarca la foto como destacada;
+// si el dedo se mueve más de 10 px tras la pulsación larga, pasa a arrastrar para intercambiar (como en el resto).
+export const FEATURE_PRESS_MS = 450;
+export const FEATURE_MOVE_PX = 10;
 
 const fin = (n, d = 0) => (Number.isFinite(n) ? n : d);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

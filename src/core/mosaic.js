@@ -223,7 +223,8 @@ export function mosaicCells(shape, box, n, featured, W, H) {
 /**
  * Celdas en píxeles del estilo: computeCells en los estilos normales; en los de país, las piezas del mosaico
  * (opts.count piezas, opts.featured índices) con el hueco restado por mitades en cada lado. En el mosaico el hueco
- * se limita al 20 % de la casilla para que con 100 fotos las piezas no desaparezcan.
+ * se limita al 20 % de la casilla para que con 100 fotos las piezas no desaparezcan. Cada celda lleva en `outer` su
+ * casilla sin hueco.
  */
 export function layoutCells(style, W, H, opts = {}) {
   const gap = opts && isNum(opts.gap) ? Math.max(0, opts.gap) : 0;
@@ -232,5 +233,6 @@ export function layoutCells(style, W, H, opts = {}) {
   if (!raw.length) return [];
   const unit = Math.min(...raw.map((c) => Math.min(c.w, c.h)));
   const half = Math.min(gap, unit * 0.2) / 2;
-  return raw.map((c) => ({ x: c.x + half, y: c.y + half, w: Math.max(0, c.w - 2 * half), h: Math.max(0, c.h - 2 * half), clip: true }));
+  // outer: la casilla entera (sin hueco), para pintar debajo el color de fondo.
+  return raw.map((c) => ({ x: c.x + half, y: c.y + half, w: Math.max(0, c.w - 2 * half), h: Math.max(0, c.h - 2 * half), clip: true, outer: c }));
 }

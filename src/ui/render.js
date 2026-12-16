@@ -40,7 +40,9 @@
 // (par-impar, Path2D en el navegador) y cada una además dentro de su rect con hueco y esquinas: el resultado es la
 // intersección de las dos cosas, así que nada sale de la silueta. En España se dibuja además el marco fino del
 // recuadro de Canarias con el color de la decoración. Todo eso va bajo el filtro; el borde terracota de las
-// destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta).
+// destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta). La silueta
+// lleva debajo un tono suave del color de la decoración (la costa sin piezas y las islas pequeñas siguen viéndose)
+// y cada pieza su casilla en el color de fondo (los huecos se ven como en los demás estilos).
 import { computeCells } from '../core/style.js';
 import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect } from '../core/mosaic.js';
 import { shapePath } from '../core/geo.js';
@@ -213,6 +215,7 @@ function defaultCreateCanvas(w, h) {
 
 /* ---------- Mosaico de país ---------- */
 const ACENTO = '#C8643C';
+const LAND_ALPHA = 0.14; // tono de la tierra sin piezas
 const pathCache = new Map(); // país + caja en px -> Path2D de la silueta (pocas entradas: vista previa y exportación)
 function silhouetteClip(ctx, style, W, H) {
   const shape = COUNTRIES[style.shape.country];
@@ -280,7 +283,24 @@ function drawLayer(ctx, style, photos, opts, part) {
   const cells = shaped
     ? layoutCells(style, W, H, { gap: opts.gap, count: Array.isArray(photos) ? photos.length : 0, featured })
     : computeCells(style, W, H, { gap: opts.gap });
-  if (shaped) { ctx.save(); silhouetteClip(ctx, style, W, H); }
+  if (shaped) {
+    ctx.save();
+    silhouetteClip(ctx, style, W, H);
+    // Tierra: la silueta entera con un tono suave del color de la decoración, para que la costa que no cubre
+    // ninguna pieza (casillas con menos del 35 % dentro, islas pequeñas) siga dibujando el país. Debajo de cada
+    // pieza va su casilla entera en el color de fondo, así el hueco entre fotos se ve como en los demás estilos.
+    // Con foto de fondo no se pinta nada de esto (taparía el fondo).
+    if (content && !style.backdrop) {
+      const r = shapeRect(style, W, H);
+      ctx.save();
+      ctx.globalAlpha = LAND_ALPHA;
+      ctx.fillStyle = decorColor(decor, bg);
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.restore();
+      ctx.fillStyle = bg;
+      cells.forEach((c) => { const o = c.outer || c; ctx.fillRect(o.x, o.y, o.w, o.h); });
+    }
+  }
   cells.forEach((cell, i) => {
     const photo = Array.isArray(photos) ? photos[i] : null;
     const filled = !!(photo && photo.bitmap);
@@ -321,7 +341,7 @@ function drawLayer(ctx, style, photos, opts, part) {
   if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text, opts.fonts));
   if (shaped && markers && featured.size) {
     ctx.save();
-    ctx.lineWidth = Math.max(2, W / 220);
+    ctx.lineWidth = Math.max(3, W / 120);
     ctx.strokeStyle = ACENTO;
     featured.forEach((i) => {
       if (!cells[i]) return;
