@@ -164,3 +164,33 @@ test('decodeStored: sin tamaño decodifica tal cual; con tamaño reduce y cierra
   const c = await decodeStored(blob, 4096);
   assert.equal(c.width, 2048, 'nunca amplía');
 });
+
+import { runShrinkPass } from '../src/core/photos.js';
+
+test('runShrinkPass: una foto que siempre falla se anota, no se repite y las demás se reducen', async () => {
+  let plan = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const failed = new Set();
+  const calls = [];
+  const shrinkOne = async (it) => {
+    calls.push(it.id);
+    if (it.id === 'b') throw new Error('sin memoria');
+    plan = plan.filter((x) => x.id !== it.id);
+    return 'ok';
+  };
+  const getPlan = () => plan;
+  assert.equal(await runShrinkPass({ getPlan, failed, shrinkOne }), 2);
+  assert.deepEqual(calls, ['a', 'b', 'c']);
+  assert.deepEqual([...failed], ['b']);
+  assert.deepEqual(plan.map((x) => x.id), ['b']);
+  // segunda pasada: sin progreso y sin volver a intentar la foto fallida
+  assert.equal(await runShrinkPass({ getPlan, failed, shrinkOne }), 0);
+  assert.deepEqual(calls, ['a', 'b', 'c']);
+});
+
+test('runShrinkPass: skip no es fallo y cancelled detiene la pasada', async () => {
+  const failed = new Set();
+  let n = 0;
+  const r = await runShrinkPass({ getPlan: () => [{ id: 'x' }, { id: 'y' }], failed, shrinkOne: async () => 'skip', cancelled: () => n++ > 0 });
+  assert.equal(r, 0);
+  assert.equal(failed.size, 0);
+});

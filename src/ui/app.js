@@ -2,7 +2,7 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
-import { loadPhoto, downscaleSize, photoLoadSide, mapShrinkPlan, shrinkBitmap, storedPhotoSide, decodeStored } from '../core/photos.js';
+import { loadPhoto, downscaleSize, photoLoadSide, mapShrinkPlan, runShrinkPass, shrinkBitmap, storedPhotoSide, decodeStored } from '../core/photos.js';
 import { layoutCells, isShapeStyle, styleCapacity, pieceCount } from '../core/mosaic.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
@@ -448,36 +448,39 @@ function toggleFeaturedFromPreview(id) {
 // de su posición (core/photos.js), de una en una y sin bloquear. El bitmap grande se cierra cuando ningún guardado
 // lo necesita y su JPEG guardado en caché se olvida: el proyecto guardará la versión pequeña.
 let shrinking = null; // promesa de la reducción en curso (exportar y el corte inteligente la esperan)
+const shrinkFailed = new Set(); // ids cuya reducción falló: se saltan en las pasadas siguientes (se vacía al cambiar de proyecto)
+const shrinkPending = () => mapShrinkPlan(true, state.photos).filter((x) => !shrinkFailed.has(x.id));
 function shrinkForMapSoon() {
-  if (shrinking || !mapStyle() || !mapShrinkPlan(true, state.photos).length) return;
-  shrinking = shrinkForMap().catch(() => {}).finally(() => { shrinking = null; shrinkForMapSoon(); });
+  if (shrinking || !mapStyle() || !shrinkPending().length) return;
+  // Solo se reprograma si la pasada avanzó: así un fallo persistente no la repite sin fin.
+  shrinking = shrinkForMap().catch(() => 0).finally(() => { shrinking = null; });
+  shrinking.then((done) => { if (done) shrinkForMapSoon(); });
 }
 async function shrinkForMap() {
   const token = workToken;
-  const tried = new Set();
-  const total = mapShrinkPlan(true, state.photos).length;
+  const total = shrinkPending().length;
   const started = Date.now();
   let done = 0, told = false;
-  for (;;) {
-    if (token !== workToken || !mapStyle()) break;
-    const next = mapShrinkPlan(true, state.photos).find((x) => !tried.has(x.id));
-    if (!next) break;
-    tried.add(next.id);
+  const cancelled = () => token !== workToken || !mapStyle();
+  const shrinkOne = async (next) => {
     const p = state.photos[next.index];
     let small = null;
     try { small = p && p.bitmap ? await shrinkBitmap(p.bitmap, Math.max(next.w, next.h)) : null; } catch { small = null; }
-    if (!small) continue;
+    if (!small) return 'failed';
     const cur = state.photos.find((x) => x.id === next.id);
-    if (token !== workToken || !cur || cur.bitmap !== p.bitmap) { small.bitmap.close?.(); continue; }
+    if (token !== workToken || !cur || cur.bitmap !== p.bitmap) { small.bitmap.close?.(); return 'skip'; }
     const old = cur.bitmap;
     state = { ...state, photos: state.photos.map((x) => (x.id === next.id ? { ...x, ...small } : x)) };
     blobCache.delete(next.id);
     releaseWhenSaved(saveQueue, () => { old.close?.(); blobCache.delete(next.id); });
     done++;
     if (Date.now() - started > 700) { told = true; notify(`Preparando las fotos para el mapa… ${done} de ${total}`); }
-  }
+    return 'ok';
+  };
+  await runShrinkPass({ getPlan: shrinkPending, failed: shrinkFailed, shrinkOne, cancelled });
   if (told) notify('Fotos listas para el mapa');
   if (token === workToken && state.step === 3) schedulePreview();
+  return done;
 }
 
 /* ---------- Navegación ---------- */
@@ -600,7 +603,7 @@ function stepFotos() {
       rm.addEventListener('click', () => {
         const { state: next, removed } = takePhoto(state, p.id);
         releasePhotos(removed ? [removed] : []);
-        if (removed) releaseBackdrop(removed.id);
+        if (removed) { releaseBackdrop(removed.id); shrinkFailed.delete(removed.id); }
         go(next);
       });
       li.append(rm);
@@ -1310,6 +1313,7 @@ async function flushCurrent() {
 let workToken = 0; // cambia cada vez que se descarta el trabajo en pantalla (otro proyecto, nuevo, borrado)
 function dropCurrent() {
   workToken++;
+  shrinkFailed.clear();
   forgetSamples(state.photos.map((p) => p.id));
   releasePhotos(state.photos);
   releaseOverlays(state.overlays);

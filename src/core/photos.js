@@ -47,6 +47,29 @@ export function mapShrinkPlan(isMap, photos) {
   return plan;
 }
 
+/**
+ * Una pasada de reducción: toma del plan (getPlan()) cada foto que no esté en `failed` ni se haya intentado ya en esta
+ * pasada y llama a shrinkOne(item). shrinkOne devuelve 'ok' (reducida), 'skip' (cambió mientras tanto: no es un fallo) o
+ * 'failed'; si rechaza o devuelve 'failed', el id entra en `failed` y las siguientes pasadas lo saltan, de modo que un
+ * fallo persistente (p. ej. createImageBitmap sin memoria) no repite la pasada eternamente. Devuelve cuántas reducidas
+ * ('ok'): con 0 no hay progreso y no hay que volver a programar otra pasada.
+ */
+export async function runShrinkPass({ getPlan, failed, shrinkOne, cancelled = () => false }) {
+  const tried = new Set();
+  let done = 0;
+  for (;;) {
+    if (cancelled()) break;
+    const next = getPlan().find((x) => !tried.has(x.id) && !failed.has(x.id));
+    if (!next) break;
+    tried.add(next.id);
+    let res;
+    try { res = await shrinkOne(next); } catch { res = 'failed'; }
+    if (res === 'failed') failed.add(next.id);
+    else if (res === 'ok') done++;
+  }
+  return done;
+}
+
 /** Lado con el que decodificar la foto `index` de un proyecto guardado de `count` fotos; null = tal cual. */
 export function storedPhotoSide(isMap, count, index) {
   if (!isMap && !(count > MAX_CELLS)) return null;
