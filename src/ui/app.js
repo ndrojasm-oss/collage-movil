@@ -9,7 +9,7 @@ import {
   ProjectStoreError, createSaveQueue, releaseWhenSaved, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
-import { renderCollage } from './render.js';
+import { renderCollage, releaseBackdrop, clearBackdropCache } from './render.js';
 import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
@@ -32,7 +32,7 @@ import {
   formatSize, leftOutIndices, leftOutMessage, setFilter,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
-  applySmartCrop, undoSmartCrop,
+  applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
@@ -108,7 +108,7 @@ function drawOpts(canvas) {
   const k = canvas.width / refWidth();
   return {
     width: canvas.width, height: canvas.height,
-    gap: state.gap * k, radius: state.radius * k,
+    gap: state.gap * k, radius: state.radius * k, refWidth: refWidth(),
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text, fonts: state.fonts,
@@ -139,10 +139,21 @@ function sizeCanvas(canvas, cssMaxW, cssMaxH, format) {
   canvas.style.width = `${Math.round(width * k)}px`;
   canvas.style.height = `${Math.round(height * k)}px`;
 }
+// Estilos con foto de fondo: el reparto entre fondo y celdas se calcula aquí (con 'chosen' la foto elegida
+// no ocupa celda). pad=true rellena con fotos de muestra (miniaturas de estilos y filtros).
 function paint(canvas, style, photos, extra = {}) {
+  const { pad, ...rest } = extra;
   const ctx = canvas.getContext('2d');
-  renderCollage(ctx, style, photos, { ...drawOpts(canvas), ...extra });
+  const sp = splitBackdrop(style, photos, state.backdropPhotoId);
+  let cells = sp.cells, backdrop = sp.backdrop;
+  if (pad) {
+    cells = withPlaceholders(cells, style.cells.length);
+    if (style.backdrop && !backdrop) backdrop = placeholders[1];
+  }
+  renderCollage(ctx, style, cells, { ...drawOpts(canvas), backdropPhoto: backdrop, ...rest });
 }
+// Índice en state.photos de la foto de cada celda del estilo actual (la foto de fondo elegida no ocupa celda).
+const cellPhotoIdx = () => splitBackdrop(styleById(state.styleId), state.photos, state.backdropPhotoId).indices;
 // refreshTiles=false cuando solo cambia el filtro: las miniaturas no dependen de él.
 function schedulePreview(refreshTiles = true) {
   if (refreshTiles && document.querySelector('.ftile')) scheduleTiles();
@@ -210,7 +221,7 @@ function drawDragOverlay(canvas) {
     ctx.fillStyle = 'rgba(200,100,60,0.32)'; ctx.fill();
     ctx.lineWidth = lw * 1.5; ctx.strokeStyle = '#E08A62'; ctx.stroke();
   }
-  const photo = state.photos[from];
+  const photo = state.photos[cellPhotoIdx()[from]];
   if (photo && photo.bitmap) {
     const w = canvas.width * 0.26, h = w * 1.2;
     const gx = x - w / 2, gy = y - h / 2;
@@ -242,7 +253,7 @@ function attachGestures(canvas) {
   const two = () => [...pointers.values()].slice(0, 2);
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const setView = (view) => { state = { ...state, photos: setPhotoView(state.photos, g.cell, view) }; schedulePreview(); };
+  const setView = (view) => { state = { ...state, photos: setPhotoView(state.photos, cellPhotoIdx()[g.cell], view) }; schedulePreview(); };
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('pointerdown', (e) => {
@@ -250,7 +261,7 @@ function attachGestures(canvas) {
     const p = pos(e);
     if (pointers.size === 0) {
       const idx = hitCell(previewCells(canvas), p.x, p.y);
-      if (idx < 0 || idx >= state.photos.length) return; // celda vacía o fuera: nada que mover
+      if (idx < 0 || idx >= cellPhotoIdx().length) return; // celda vacía o fuera: nada que mover
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
       g = { mode: 'pending', cell: idx, startCx: p.cx, startCy: p.cy, last: p };
@@ -275,7 +286,7 @@ function attachGestures(canvas) {
     const p = pos(e);
     pointers.set(e.pointerId, p);
     const cells = previewCells(canvas);
-    const photo = state.photos[g.cell];
+    const photo = state.photos[cellPhotoIdx()[g.cell]];
     if (g.mode === 'pending') {
       g.last = p;
       if (exceedsTolerance(g.startCx, g.startCy, p.cx, p.cy)) {
@@ -310,7 +321,8 @@ function attachGestures(canvas) {
       const to = dragOverlay ? dragOverlay.to : -1;
       const from = g.cell;
       if (to >= 0 && to !== from) {
-        const photos = to < state.photos.length ? swapPhotos(state.photos, from, to) : movePhoto(state.photos, from, to);
+        const map = cellPhotoIdx();
+        const photos = to < map.length ? swapPhotos(state.photos, map[from], map[to]) : movePhoto(state.photos, map[from], state.photos.length);
         state = { ...state, photos };
       }
       reset();
@@ -441,6 +453,7 @@ function stepFotos() {
       rm.addEventListener('click', () => {
         const { state: next, removed } = takePhoto(state, p.id);
         releasePhotos(removed ? [removed] : []);
+        if (removed) releaseBackdrop(removed.id);
         go(next);
       });
       li.append(rm);
@@ -470,7 +483,7 @@ function styleCards(list, format, cardW, cardH) {
     const pv = el('div', { class: 'pv' });
     const c = document.createElement('canvas');
     sizeCanvas(c, cardW, cardH, format);
-    paint(c, s, withPlaceholders(state.photos, s.cells.length), { preview: false });
+    paint(c, s, state.photos, { preview: false, pad: true });
     drawSeams(c, { numbers: false });
     pv.append(c);
     card.append(pv);
@@ -617,6 +630,27 @@ function fontPickers() {
   g.append(fontPicker('title', 'Letra del título'), fontPicker('subtitle', 'Letra del subtítulo'));
   return g;
 }
+// Estilos con foto de fondo elegida: miniaturas para escoger cuál es (la elegida no ocupa celda).
+function backdropPicker() {
+  const style = styleById(state.styleId);
+  if (!style.backdrop || style.backdrop.source !== 'chosen' || !state.photos.length) return null;
+  const cur = splitBackdrop(style, state.photos, state.backdropPhotoId).backdrop;
+  const g = el('div', { class: 'group backdrop-picker', role: 'group', 'aria-label': 'Foto de fondo' }, '<div class="lbl">Foto de fondo</div>');
+  const row = el('div', { class: 'bd-row' });
+  state.photos.forEach((p, i) => {
+    const b = el('button', { type: 'button', class: 'bd-opt', 'data-photo': p.id, 'aria-label': `Foto ${i + 1} como fondo`, 'aria-pressed': String(!!cur && cur.id === p.id) });
+    b.append(thumbCanvas(p));
+    b.addEventListener('click', () => {
+      state = setBackdropPhoto(state, p.id);
+      const top = stage.scrollTop;
+      renderStep();
+      stage.scrollTop = top;
+    });
+    row.append(b);
+  });
+  g.append(row, el('p', { class: 'note' }, 'Esta foto se ve difuminada detrás del collage y no ocupa un hueco.'));
+  return g;
+}
 function captionGroup() {
   const on = state.caption.enabled;
   const g = el('div', { class: 'group' });
@@ -644,13 +678,12 @@ let tileJob = 0;
 function paintTiles() {
   const canvases = [...document.querySelectorAll('.ftile canvas')];
   const style = styleById(state.styleId);
-  const photos = withPlaceholders(state.photos, style.cells.length);
   const job = ++tileJob;
   // Una miniatura por fotograma para no bloquear los gestos del lienzo grande.
   const next = (i) => {
     if (job !== tileJob || i >= canvases.length) return;
     const c = canvases[i];
-    paint(c, style, photos, { filter: { id: c.dataset.filter, intensity: 1 }, preview: false });
+    paint(c, style, state.photos, { filter: { id: c.dataset.filter, intensity: 1 }, preview: false, pad: true });
     requestAnimationFrame(() => next(i + 1));
   };
   requestAnimationFrame(() => next(0));
@@ -720,14 +753,18 @@ function smartCropGroup() {
     btn.disabled = true; undo.disabled = true;
     msg.textContent = 'Buscando lo importante…';
     const ctx = { token: workToken, projectId: project.id, step: state.step };
-    const snapshot = state.photos.slice(0, styleById(state.styleId).cells.length);
+    const cellIdx = cellPhotoIdx().slice(0, styleById(state.styleId).cells.length);
+    const snapshot = cellIdx.map((i) => state.photos[i]);
     const found = new Map();
     for (const p of snapshot) found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
     // Si mientras tanto se abrió otro proyecto o se cambió de paso, el resultado ya no es de esta pantalla.
     if (ctx.token !== workToken || ctx.projectId !== project.id || ctx.step !== state.step) return;
     const foci = state.photos.map((p) => found.get(p.id) || null);
+    const geom = smartCropCells();
+    const cellOfPhoto = []; // celda de cada foto (la foto de fondo elegida no tiene)
+    cellPhotoIdx().forEach((pi, ci) => { cellOfPhoto[pi] = geom[ci]; });
     const before = state;
-    state = applySmartCrop(state, foci, smartCropCells());
+    state = applySmartCrop(state, foci, cellOfPhoto);
     btn.disabled = false; undo.disabled = false;
     if (state === before) {
       msg.textContent = 'No encontré nada claro; dejé el encuadre como estaba.';
@@ -762,6 +799,8 @@ function stepAjustes() {
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));
   stage.append(paletteGroup());
   stage.append(swatches());
+  const bd = backdropPicker();
+  if (bd) stage.append(bd);
   stage.append(textFields());
   stage.append(fontPickers());
   if (!isCarousel()) stage.append(captionGroup());
@@ -942,6 +981,7 @@ function dropCurrent() {
   workToken++;
   forgetSamples(state.photos.map((p) => p.id));
   releasePhotos(state.photos);
+  clearBackdropCache();
   blobCache = new Map();
   paletteKey = '';
 }
