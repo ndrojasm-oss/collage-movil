@@ -25,7 +25,9 @@
 // color de fondo, foto de fondo, celdas (con fade), decoración. blur y radius de celda se escalan igual que
 // gap y radius: opts.width / (opts.refWidth || 1080).
 // opts.fonts = { title?, subtitle? }: id de FONTS elegido por el usuario para esa ranura (manda sobre la letra del estilo).
-// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas? }
+// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas?, selected? }
+// opts.selected: índice de la celda de la foto seleccionada; con preview se marca con un borde de acento (marcador, nunca se exporta).
+// Cada foto puede llevar photo.view.rotate (grados): se gira sobre el centro de su celda, dentro del recorte de la celda.
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
 // dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
@@ -50,7 +52,7 @@ import { computeCells, styleAt } from '../core/style.js';
 import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect, uncoveredRings } from '../core/mosaic.js';
 import { shapePath } from '../core/geo.js';
 import { COUNTRIES } from '../data/countries.js';
-import { fitCover } from '../core/fit.js';
+import { fitCover, coverPlacement, normalizeRotate } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
 import { overlayRect } from '../core/overlays.js';
 import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
@@ -280,6 +282,30 @@ function decorColor(decor, bg) {
 }
 const featuredSet = (f) => (f instanceof Set ? f : new Set(Array.isArray(f) ? f : []));
 
+// Foto en su celda (ya recortada). Sin giro: recorte de origen, como siempre. Con giro (photo.view.rotate): se gira
+// alrededor del centro de la celda y se dibuja solo la parte de la foto que cubre la caja de la celda girada (con un
+// píxel de margen), así 100 fotos giradas no muestrean la foto entera.
+function drawPhoto(ctx, photo, cell) {
+  const rot = photo.view ? normalizeRotate(photo.view.rotate) : 0;
+  if (!rot) {
+    const s = fitCover(photo.width, photo.height, cell, photo.view);
+    ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
+    return;
+  }
+  const iw = photo.width, ih = photo.height;
+  const pl = coverPlacement(iw, ih, cell, photo.view);
+  const sx = Math.max(0, iw / 2 + pl.cx - pl.hx - 1), sy = Math.max(0, ih / 2 + pl.cy - pl.hy - 1);
+  const ex = Math.min(iw, iw / 2 + pl.cx + pl.hx + 1), ey = Math.min(ih, ih / 2 + pl.cy + pl.hy + 1);
+  if (!(ex > sx && ey > sy)) return;
+  ctx.save(); // el recorte de la celda ya está puesto; este save solo deshace el giro (el difuminado va sin girar)
+  ctx.translate(cell.x + cell.w / 2, cell.y + cell.h / 2);
+  ctx.rotate(pl.rad);
+  const k = pl.scale;
+  ctx.drawImage(photo.bitmap, sx, sy, ex - sx, ey - sy,
+    (sx - iw / 2 - pl.cx) * k, (sy - ih / 2 - pl.cy) * k, (ex - sx) * k, (ey - sy) * k);
+  ctx.restore();
+}
+
 // part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
 function drawLayer(ctx, base, photos, opts, part) {
@@ -349,8 +375,7 @@ function drawLayer(ctx, base, photos, opts, part) {
     roundedPath(ctx, cell, own);
     if (filled) {
       ctx.clip();
-      const s = fitCover(photo.width, photo.height, cell, photo.view);
-      ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
+      drawPhoto(ctx, photo, cell);
       if (style.cells[i] && style.cells[i].fade) drawFade(ctx, cell, style.cells[i].fade, bg);
     } else {
       ctx.fillStyle = 'rgba(128,128,128,0.18)';
@@ -381,6 +406,27 @@ function drawLayer(ctx, base, photos, opts, part) {
       roundedPath(ctx, { x: c.x + lw, y: c.y + lw, w: c.w - 2 * lw, h: c.h - 2 * lw }, Math.min(radius, 0.25 * Math.min(c.w, c.h)));
       ctx.stroke();
     });
+    ctx.restore();
+  }
+  // Foto seleccionada (opts.selected = índice de celda): borde de acento solo en la vista previa, nunca se exporta.
+  const sel = opts.selected;
+  if (markers && Number.isInteger(sel) && cells[sel] && Array.isArray(photos) && photos[sel] && photos[sel].bitmap) {
+    const c = cells[sel];
+    const rot = style.cells[sel] && Number.isFinite(style.cells[sel].rotate) ? style.cells[sel].rotate : 0;
+    ctx.save();
+    if (rot) {
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+      ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
+    }
+    ctx.lineWidth = Math.max(3, W / 90);
+    ctx.strokeStyle = ACENTO;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = ctx.lineWidth * 1.5;
+    const lw = ctx.lineWidth / 2;
+    let own = style.cells[sel] && isNum(style.cells[sel].radius) ? style.cells[sel].radius * k : radius;
+    if (shaped) own = Math.min(own, 0.25 * Math.min(c.w, c.h));
+    roundedPath(ctx, { x: c.x + lw, y: c.y + lw, w: c.w - 2 * lw, h: c.h - 2 * lw }, Math.max(0, own - lw));
+    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();

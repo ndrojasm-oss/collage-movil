@@ -831,3 +831,50 @@ test('el fondo con foto se dibuja centrado sin el encuadre (view) de la foto: vi
   const c2 = fitCover(400, 300, { w: 1080 + 2 * m, h: 1350 + 2 * m });
   assert.deepEqual(d.slice(2, 6), [c2.sx, c2.sy, c2.sw, c2.sh]);
 });
+
+/* ---------- Giro de cada foto en su hueco ---------- */
+import { computeCells } from '../src/core/style.js';
+
+test('render aplica el giro alrededor del centro del hueco dentro del recorte', () => {
+  const ctx = fakeCtx();
+  const rotated = { ...photo(), view: { zoom: 1, panX: 0, panY: 0, rotate: 30 } };
+  renderCollage(ctx, plain, [rotated, photo()], { ...base, radius: 24 });
+  const cell = computeCells(plain, base.width, base.height, { gap: base.gap })[0];
+  const n = names(ctx);
+  const iClip = n.indexOf('clip');
+  const iTr = n.indexOf('translate');
+  const iRot = n.indexOf('rotate');
+  const iImg = n.indexOf('drawImage');
+  assert.ok(iClip >= 0 && iClip < iTr && iTr < iRot && iRot < iImg, n.join());
+  assert.deepEqual(ctx.calls[iTr].slice(1), [cell.x + cell.w / 2, cell.y + cell.h / 2]);
+  assert.ok(Math.abs(ctx.calls[iRot][1] - Math.PI / 6) < 1e-12);
+  // la imagen se dibuja centrada en el origen girado (destino alrededor de 0,0) y cubre el hueco girado
+  const d = ctx.calls[iImg];
+  const [dx, dy, dw, dh] = d.slice(6, 10);
+  assert.ok(dx < 0 && dy < 0 && dx + dw > 0 && dy + dh > 0);
+  const rad = Math.PI / 6;
+  const bw = cell.w * Math.cos(rad) + cell.h * Math.sin(rad), bh = cell.w * Math.sin(rad) + cell.h * Math.cos(rad);
+  assert.ok(dw >= bw - 1e-6 && dh >= bh - 1e-6, `${dw}x${dh} < ${bw}x${bh}`);
+  // la segunda foto, sin giro, sigue con el recorte de siempre (9 argumentos, destino = celda)
+  const second = ctx.calls.filter((c) => c[0] === 'drawImage')[1];
+  const cell2 = computeCells(plain, base.width, base.height, { gap: base.gap })[1];
+  assert.deepEqual(second.slice(6), [cell2.x, cell2.y, cell2.w, cell2.h]);
+  assert.equal(n.filter((x) => x === 'rotate').length, 1);
+});
+
+test('una foto con rotate 0 se dibuja exactamente igual que sin rotate', () => {
+  const a = fakeCtx(), b = fakeCtx();
+  renderCollage(a, plain, [{ ...photo(), view: { zoom: 1.3, panX: 0.2, panY: 0 } }], base);
+  renderCollage(b, plain, [{ ...photo(), view: { zoom: 1.3, panX: 0.2, panY: 0, rotate: 0 } }], base);
+  assert.deepEqual(a.calls, b.calls);
+});
+
+test('el borde de la foto seleccionada solo sale en la vista previa', () => {
+  const pre = fakeCtx(); renderCollage(pre, plain, [photo(), photo()], { ...base, preview: true, selected: 1 });
+  const exp = fakeCtx(); renderCollage(exp, plain, [photo(), photo()], { ...base, selected: 1 });
+  const none = fakeCtx(); renderCollage(none, plain, [photo(), photo()], { ...base, preview: true });
+  assert.equal(names(exp).filter((x) => x === 'stroke').length, 0);
+  assert.equal(names(none).filter((x) => x === 'stroke').length, 0);
+  assert.equal(names(pre).filter((x) => x === 'stroke').length, 1);
+  assert.ok(names(pre).lastIndexOf('stroke') > names(pre).lastIndexOf('drawImage'));
+});
