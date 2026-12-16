@@ -196,3 +196,62 @@ test('validateStyle: un estilo de país debe tener cells vacías', () => {
   assert.equal(validateStyle(s).ok, false, 'shape con celdas');
   assert.equal(validateStyle({ ...s, cells: [] }).ok, true);
 });
+
+/* ---------- Disposición por formato (layouts) y marcos de celda ---------- */
+import { styleAt } from '../src/core/style.js';
+
+const two = () => ({
+  id: 'demo2', name: 'Demo', version: 1, formats: ['9:16', '4:5'], background: '#111',
+  cells: [{ x: 0, y: 0, w: 1, h: 0.5 }, { x: 0, y: 0.5, w: 1, h: 0.5 }],
+  decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.9, size: 0.05, font: 'great-vibes', align: 'center' }],
+});
+
+test('validateStyle acepta layouts por formato con celdas y decoración propias', () => {
+  const s = { ...two(), layouts: { '9:16': {
+    cells: [{ x: 0, y: 0, w: 1, h: 0.4 }, { x: 0, y: 0.4, w: 1, h: 0.4 }],
+    decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.85, size: 0.06, font: 'allura', align: 'center' }],
+  } } };
+  assert.deepEqual(validateStyle(s), { ok: true, errors: [] });
+});
+
+test('validateStyle rechaza layouts mal formados', () => {
+  const cells = [{ x: 0, y: 0, w: 1, h: 0.4 }, { x: 0, y: 0.4, w: 1, h: 0.4 }];
+  const bad = [
+    'nada', [], { '1:1': { cells } }, { '9:16': 'x' }, { '9:16': { cells: cells.slice(0, 1) } },
+    { '9:16': { cells: [{ x: 0, y: 0, w: 2, h: 1 }, cells[1]] } }, { '9:16': { decor: 'x' } },
+    { '9:16': { decor: [{ type: 'text', slot: 'title', x: 0, y: 0, font: 'comic' }] } },
+    { '9:16': { box: { x: 0, y: 0, w: 1, h: 1 } } }, { '9:16': { raro: 1 } },
+  ];
+  for (const layouts of bad) assert.equal(validateStyle({ ...two(), layouts }).ok, false, JSON.stringify(layouts));
+});
+
+test('validateStyle: en un mapa layouts solo cambia la caja y la decoración', () => {
+  const map = { ...base(), formats: ['9:16', '1:1'], cells: [], shape: { country: 'colombia', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.7 } } };
+  assert.equal(validateStyle({ ...map, layouts: { '9:16': { box: { x: 0.05, y: 0.05, w: 0.9, h: 0.7 } } } }).ok, true);
+  assert.equal(validateStyle({ ...map, layouts: { '9:16': { box: { x: 0.5, y: 0, w: 0.9, h: 0.7 } } } }).ok, false);
+  assert.equal(validateStyle({ ...map, layouts: { '9:16': { cells: [{ x: 0, y: 0, w: 1, h: 1 }] } } }).ok, false);
+});
+
+test('styleAt elige la disposición del formato más parecido al lienzo', () => {
+  const s = { ...two(), layouts: { '9:16': { decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.7 }] } } };
+  assert.equal(styleAt(s, 1080, 1920).decor[0].y, 0.7);
+  assert.equal(styleAt(s, 1015, 1960).decor[0].y, 0.7, 'con marco al exportar el lienzo interior es algo más estrecho');
+  assert.equal(styleAt(s, 1080, 1350).decor[0].y, 0.9, '4:5 sin disposición propia: la base');
+  assert.equal(styleAt(s, 1080, 1920), styleAt(s, 1080, 1920), 'mismo objeto en cada llamada');
+  assert.equal(styleAt(s, 1080, 1920).cells, s.cells);
+  const plain = two();
+  assert.equal(styleAt(plain, 1080, 1920), plain);
+  const map = { ...base(), formats: ['9:16', '1:1'], cells: [], shape: { country: 'colombia', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.7 } },
+    layouts: { '9:16': { box: { x: 0.05, y: 0.05, w: 0.9, h: 0.7 } } } };
+  assert.deepEqual(styleAt(map, 1080, 1920).shape, { country: 'colombia', box: { x: 0.05, y: 0.05, w: 0.9, h: 0.7 } });
+  assert.equal(styleAt(map, 1080, 1080).shape.box.x, 0.1);
+});
+
+test('validateStyle comprueba el marco de celda: polaroid o solid, pad y chin acotados', () => {
+  const mk = (frame) => ({ ...base(), decor: [{ type: 'frame', ...frame }] });
+  assert.equal(validateStyle(mk({ style: 'polaroid' })).ok, true);
+  assert.equal(validateStyle(mk({ style: 'solid', color: '#000000', pad: 0.03, chin: 0.2 })).ok, true);
+  for (const f of [{ style: 'madera' }, { style: 'solid', pad: -0.1 }, { style: 'solid', pad: 0.5 }, { style: 'polaroid', chin: 1 }, { style: 'polaroid', chin: 'x' }]) {
+    assert.equal(validateStyle(mk(f)).ok, false, JSON.stringify(f));
+  }
+});

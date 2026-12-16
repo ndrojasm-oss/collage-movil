@@ -720,3 +720,37 @@ test('mapa: sin tinte ni casillas de fondo; las islas sin pieza (2 a 11 fotos) l
   renderCollage(es12, PAIS_ES, photos(12), mapOpts);
   assert.equal(names(es12).filter((n) => n === 'fill').length, 0, 'con 12 fotos las islas tienen pieza');
 });
+
+/* ---------- Marco sólido con barbilla y disposición por formato ---------- */
+test('marco solid: rectángulo con pad y barbilla del tamaño pedido, del color dado', () => {
+  const st = { ...plain, cells: [{ x: 0.1, y: 0.1, w: 0.8, h: 0.5 }], decor: [{ type: 'frame', style: 'solid', color: '#000000', pad: 0.05, chin: 0.2 }] };
+  const ctx = fakeCtx();
+  renderCollage(ctx, st, [photo()], { ...base, gap: 0 });
+  const r = ctx.calls.find((c) => c[0] === 'fillRect' && c[5] === '#000000');
+  const cw = 0.8 * 1080, ch = 0.5 * 1350, pad = Math.min(cw, ch) * 0.05, chin = Math.min(cw, ch) * 0.2;
+  assert.ok(r, 'dibuja el marco');
+  assert.deepEqual(r.slice(1, 5).map((v) => Math.round(v)), [108 - pad, 135 - pad, cw + 2 * pad, ch + pad + chin].map(Math.round));
+});
+
+test('marco polaroid sin pad ni chin dibuja igual que antes', () => {
+  const st = { ...plain, cells: [{ x: 0.1, y: 0.1, w: 0.8, h: 0.5 }], decor: [{ type: 'frame', style: 'polaroid', color: '#FAF8F4' }] };
+  const ctx = fakeCtx();
+  renderCollage(ctx, st, [photo()], { ...base, gap: 0 });
+  const r = ctx.calls.find((c) => c[0] === 'fillRect' && c[5] === '#FAF8F4');
+  const cw = 0.8 * 1080, ch = 0.5 * 1350, pad = Math.min(cw, ch) * 0.04;
+  assert.deepEqual(r.slice(1, 5).map((v) => Math.round(v)), [108 - pad, 135 - pad, cw + 2 * pad, ch + pad * 3.2].map(Math.round));
+});
+
+test('layouts: el render usa las celdas y la decoración del formato del lienzo', () => {
+  const st = { ...plain, formats: ['9:16', '4:5'], decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.9 }],
+    layouts: { '9:16': { cells: [{ x: 0, y: 0, w: 1, h: 0.25 }, { x: 0, y: 0.25, w: 1, h: 0.25 }], decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.6 }] } } };
+  const ctx = fakeCtx();
+  renderCollage(ctx, st, [photo(), photo()], { ...base, width: 1080, height: 1920, gap: 0, text: { title: 'Hola' } });
+  const t = ctx.calls.find((c) => c[0] === 'fillText');
+  assert.equal(t[3], 0.6 * 1920);
+  const img = ctx.calls.filter((c) => c[0] === 'drawImage');
+  assert.equal(img[1][6], 0.25 * 1920, 'segunda celda en la disposición 9:16');
+  const ctx2 = fakeCtx();
+  renderCollage(ctx2, st, [photo(), photo()], { ...base, gap: 0, text: { title: 'Hola' } });
+  assert.equal(ctx2.calls.find((c) => c[0] === 'fillText')[3], 0.9 * 1350);
+});

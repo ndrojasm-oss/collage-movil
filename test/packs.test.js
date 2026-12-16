@@ -304,3 +304,25 @@ test('sanitizeStyle conserva shape (solo país y caja) y un pack de país se ins
   assert.equal(splitInstalled([s]).collage.length, 1);
   assert.equal(splitInstalled([{ ...s, shape: { country: 'peru', box: s.shape.box } }]).collage.length, 0);
 });
+
+test('sanitizeStyle copia layouts por formato campo a campo y descarta lo desconocido', () => {
+  const s = style('lay', 1, { formats: ['9:16', '1:1'], decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.9 }],
+    layouts: { '9:16': { cells: [{ x: 0, y: 0, w: 0.5, h: 0.5, raro: 1 }, { x: 0.5, y: 0, w: 0.5, h: 0.5, radius: 20 }],
+      decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.6 }, 7], otro: true } } });
+  const out = sanitizeStyle(s);
+  assert.deepEqual(Object.keys(out.layouts), ['9:16']);
+  assert.deepEqual(Object.keys(out.layouts['9:16']).sort(), ['cells', 'decor']);
+  assert.deepEqual(out.layouts['9:16'].cells, [{ x: 0, y: 0, w: 0.5, h: 0.5 }, { x: 0.5, y: 0, w: 0.5, h: 0.5, radius: 20 }]);
+  assert.deepEqual(out.layouts['9:16'].decor, [{ type: 'text', slot: 'title', x: 0.5, y: 0.6 }]);
+  const map = { id: 'pais-lay', name: 'País', version: 1, formats: ['9:16', '1:1'], background: '#111111', cells: [],
+    shape: { country: 'colombia', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.6 } }, layouts: { '9:16': { box: { x: 0, y: 0, w: 1, h: 0.7, z: 1 } } } };
+  assert.deepEqual(sanitizeStyle(map).layouts, { '9:16': { box: { x: 0, y: 0, w: 1, h: 0.7 } } });
+  assert.ok(!('layouts' in sanitizeStyle(style('sin'))));
+});
+
+test('un pack no puede usar el id de un estilo inspirado', async () => {
+  const { INSPIRED_STYLES, INSPIRED_CAROUSEL } = await import('../src/styles/inspirados.js');
+  const ids = [...INSPIRED_STYLES, ...INSPIRED_CAROUSEL].map((s) => s.id);
+  const res = splitInstalled(ids.map((id) => style(id)));
+  assert.equal(res.collage.length + res.carousel.length, 0);
+});
