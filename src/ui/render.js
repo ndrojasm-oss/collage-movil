@@ -3,7 +3,8 @@
 // Esquema de style.decor (array opcional; los packs no son de confianza, así que
 // lo desconocido o malformado se ignora sin error). Coordenadas relativas 0..1
 // del lienzo; "size" es fracción del ANCHO del lienzo.
-//   { type: 'text', slot: 'title'|'subtitle'|'caption', x, y, size?, color?, font?: 'serif'|'sans', align?: 'left'|'center'|'right' }
+//   { type: 'text', slot: 'title'|'subtitle'|'caption', x, y, size?, color?, font?: 'serif'|'sans'|id de FONTS, align?: 'left'|'center'|'right', maxW? }
+//       maxW (0..1, fracción del ancho): ancho máximo del texto; si no cabe, se encoge (también sin maxW, al lienzo).
 //       Solo se dibuja si opts.text[slot] tiene texto. x es el punto de anclaje según align.
 //       La ranura 'caption' es el pie opcional (fecha y lugar): cada estilo define la suya con su
 //       propia fuente, tamaño, alineación, posición y color; solo se dibuja si opts.caption tiene
@@ -11,7 +12,9 @@
 //       Con opts.palette el color del pie es el de texto sugerido, como en el resto de ranuras.
 //   { type: 'rule', x, y, w, color? }                     línea fina horizontal
 //   { type: 'perforations', side: 'left'|'right'|'both', color? }   estilo tira de película
-//   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
+//   { type: 'frame', style: 'polaroid'|'solid', color?, pad?, chin? }   marco bajo cada celda: pad = borde y chin =
+//       franja de abajo, en fracción del lado menor de la celda (polaroid por defecto 0.04 y 0.088; solid 0.03 y 0).
+// style.layouts { '9:16': { box?, cells?, decor? } }: disposición propia de un formato (core/style.js styleAt).
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
 // Estilos v2: celda con "fade" { side, size } (gradiente de transparente al color de fondo efectivo sobre
@@ -42,7 +45,7 @@
 // recuadro de Canarias con el color de la decoración. Todo eso va bajo el filtro; el borde terracota de las
 // destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta). Con 2 a 11 fotos
 // las islas no llevan pieza y se pintan con un tono de tierra (color de la decoración, suave).
-import { computeCells } from '../core/style.js';
+import { computeCells, styleAt } from '../core/style.js';
 import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect, uncoveredRings } from '../core/mosaic.js';
 import { shapePath } from '../core/geo.js';
 import { COUNTRIES } from '../data/countries.js';
@@ -254,8 +257,9 @@ const featuredSet = (f) => (f instanceof Set ? f : new Set(Array.isArray(f) ? f 
 
 // part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
-function drawLayer(ctx, style, photos, opts, part) {
+function drawLayer(ctx, base, photos, opts, part) {
   const { width: W, height: H } = opts;
+  const style = styleAt(base, W, H); // disposición propia del formato (layouts), si la tiene
   const k = W / (isNum(opts.refWidth) && opts.refWidth > 0 ? opts.refWidth : REF_WIDTH);
   const bg = opts.background || style.background || '#1F1F1F';
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;

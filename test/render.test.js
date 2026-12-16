@@ -749,8 +749,20 @@ test('layouts: el render usa las celdas y la decoración del formato del lienzo'
   const t = ctx.calls.find((c) => c[0] === 'fillText');
   assert.equal(t[3], 0.6 * 1920);
   const img = ctx.calls.filter((c) => c[0] === 'drawImage');
-  assert.equal(img[1][6], 0.25 * 1920, 'segunda celda en la disposición 9:16');
+  assert.equal(img[1][7], 0.25 * 1920, 'segunda celda en la disposición 9:16');
   const ctx2 = fakeCtx();
   renderCollage(ctx2, st, [photo(), photo()], { ...base, gap: 0, text: { title: 'Hola' } });
   assert.equal(ctx2.calls.find((c) => c[0] === 'fillText')[3], 0.9 * 1350);
+});
+
+test('maxW limita el ancho del texto aunque quepa en el lienzo', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.5, size: 0.05, align: 'center', maxW: 0.3 }] };
+  const ctx = fakeCtx();
+  renderCollage(ctx, st, [], { ...base, text: { title: 'x'.repeat(20) } });
+  const t = ctx.calls.find((c) => c[0] === 'fillText');
+  const px = Number(/(\d+)px/.exec(t[4])[1]);
+  assert.ok(20 * 0.5 * px <= 0.3 * 1080 + 1, `ancho ${20 * 0.5 * px}`);
+  const libre = fakeCtx();
+  renderCollage(libre, { ...st, decor: [{ ...st.decor[0], maxW: undefined }] }, [], { ...base, text: { title: 'x'.repeat(20) } });
+  assert.equal(Number(/(\d+)px/.exec(libre.calls.find((c) => c[0] === 'fillText')[4])[1]), 54);
 });

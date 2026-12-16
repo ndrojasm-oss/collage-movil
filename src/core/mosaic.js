@@ -18,7 +18,7 @@
 // sumas). Resultado determinista, en caché por (país, caja, n, destacadas, W, H) y congelado: no cambiarlo.
 import { COUNTRIES } from '../data/countries.js';
 import { fitShape } from './geo.js';
-import { computeCells } from './style.js';
+import { computeCells, styleAt } from './style.js';
 
 export const MOSAIC_MAX = 100;          // fotos como máximo en un mapa
 export const MOSAIC_PLACEHOLDERS = 12;  // piezas de muestra en la vista previa sin fotos
@@ -428,7 +428,8 @@ export function mosaicCells(shape, box, n, featured, W, H) {
  * (opts.count piezas, opts.featured índices) con el hueco restado por mitades en cada lado. En el mosaico el hueco
  * se limita al 20 % de la pieza más pequeña para que con 100 fotos las piezas no desaparezcan.
  */
-export function layoutCells(style, W, H, opts = {}) {
+export function layoutCells(base, W, H, opts = {}) {
+  const style = styleAt(base, W, H);
   const gap = opts && isNum(opts.gap) ? Math.max(0, opts.gap) : 0;
   if (!isShapeStyle(style)) return computeCells(style, W, H, { gap });
   const raw = mosaicCells(style.shape.country, style.shape.box, pieceCount(style, opts.count), opts.featured, W, H);

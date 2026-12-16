@@ -255,3 +255,9 @@ test('validateStyle comprueba el marco de celda: polaroid o solid, pad y chin ac
     assert.equal(validateStyle(mk(f)).ok, false, JSON.stringify(f));
   }
 });
+
+test('validateStyle: maxW de un texto entre 0 y 1', () => {
+  const mk = (maxW) => ({ ...base(), decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.5, maxW }] });
+  assert.equal(validateStyle(mk(0.5)).ok, true);
+  for (const v of [0, -0.2, 1.5, 'x', NaN]) assert.equal(validateStyle(mk(v)).ok, false, String(v));
+});
