@@ -1009,7 +1009,7 @@ function overlaysGroup() {
       const pct = () => Math.round(o.opacity * 100);
       const cur = () => state.overlays.find((x) => x.id === o.id) || o;
       const rid = `ov-op-${i}`;
-      const lab = el('label', { for: rid }, 'Transparencia');
+      const lab = el('label', { for: rid }, 'Opacidad');
       const out = el('output', { id: `ov-out-${i}` }, `${pct()} %`);
       lab.append(out);
       const range = el('input', { type: 'range', id: rid, min: 10, max: 100, step: 1, value: pct() });
