@@ -33,7 +33,18 @@
 // DESPUÉS del filtro y de la decoración, con globalAlpha = opacity, así que el filtro nunca los tiñe; van antes de
 // los marcadores de vista previa. Coordenadas relativas al lienzo entero (en carrusel, a la franja, que luego se corta).
 // Una celda vacía solo muestra un marcador sutil si opts.preview; nunca al exportar.
+//
+// Estilos de país (style.shape { country, box }): las celdas son las piezas del mosaico (core/mosaic.js), tantas
+// como fotos (hasta 100; sin fotos, 12 de muestra que solo se ven en la vista previa). opts.featured: Set (o lista)
+// de índices de foto destacados (pieza de 2x2). Todas las piezas se dibujan dentro de UN recorte de la silueta
+// (par-impar, Path2D en el navegador) y cada una además dentro de su rect con hueco y esquinas: el resultado es la
+// intersección de las dos cosas, así que nada sale de la silueta. En España se dibuja además el marco fino del
+// recuadro de Canarias con el color de la decoración. Todo eso va bajo el filtro; el borde terracota de las
+// destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta).
 import { computeCells } from '../core/style.js';
+import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect } from '../core/mosaic.js';
+import { shapePath } from '../core/geo.js';
+import { COUNTRIES } from '../data/countries.js';
 import { fitCover } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
 import { overlayRect } from '../core/overlays.js';
@@ -200,6 +211,45 @@ function defaultCreateCanvas(w, h) {
   return c;
 }
 
+/* ---------- Mosaico de país ---------- */
+const ACENTO = '#C8643C';
+const pathCache = new Map(); // país + caja en px -> Path2D de la silueta (pocas entradas: vista previa y exportación)
+function silhouetteClip(ctx, style, W, H) {
+  const shape = COUNTRIES[style.shape.country];
+  const rect = shapeRect(style, W, H);
+  if (typeof Path2D === 'function') {
+    const key = `${shape.id}|${rect.x},${rect.y},${rect.w},${rect.h}`;
+    let p = pathCache.get(key);
+    if (!p) {
+      p = new Path2D();
+      for (const r of shapePath(shape, rect)) {
+        p.moveTo(r[0][0], r[0][1]);
+        for (let i = 1; i < r.length; i++) p.lineTo(r[i][0], r[i][1]);
+        p.closePath();
+      }
+      pathCache.set(key, p);
+      while (pathCache.size > 8) pathCache.delete(pathCache.keys().next().value);
+    }
+    ctx.clip(p, 'evenodd');
+    return;
+  }
+  ctx.beginPath();
+  for (const r of shapePath(shape, rect)) {
+    ctx.moveTo(r[0][0], r[0][1]);
+    for (let i = 1; i < r.length; i++) ctx.lineTo(r[i][0], r[i][1]);
+    ctx.closePath();
+  }
+  ctx.clip('evenodd');
+}
+// Color de la decoración: el del primer texto del estilo (ya teñido por la paleta); si no hay, uno que contraste.
+function decorColor(decor, bg) {
+  const t = decor.find((d) => d && d.type === 'text' && typeof d.color === 'string');
+  if (t) return t.color;
+  const rgb = hexRgb(bg) || [0, 0, 0];
+  return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.55 ? '#1E1F22' : '#EFEBE4';
+}
+const featuredSet = (f) => (f instanceof Set ? f : new Set(Array.isArray(f) ? f : []));
+
 // part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
 function drawLayer(ctx, style, photos, opts, part) {
@@ -225,7 +275,12 @@ function drawLayer(ctx, style, photos, opts, part) {
     if (bd && back && back.bitmap) drawBackdrop(ctx, back, W, H, (isNum(bd.blur) ? bd.blur : 0) * k, opts);
   }
 
-  const cells = computeCells(style, W, H, { gap: opts.gap });
+  const shaped = isShapeStyle(style);
+  const featured = shaped ? featuredSet(opts.featured) : null;
+  const cells = shaped
+    ? layoutCells(style, W, H, { gap: opts.gap, count: Array.isArray(photos) ? photos.length : 0, featured })
+    : computeCells(style, W, H, { gap: opts.gap });
+  if (shaped) { ctx.save(); silhouetteClip(ctx, style, W, H); }
   cells.forEach((cell, i) => {
     const photo = Array.isArray(photos) ? photos[i] : null;
     const filled = !!(photo && photo.bitmap);
@@ -237,7 +292,8 @@ function drawLayer(ctx, style, photos, opts, part) {
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
     if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
-    const own = style.cells[i] && isNum(style.cells[i].radius) ? style.cells[i].radius * k : radius;
+    let own = style.cells[i] && isNum(style.cells[i].radius) ? style.cells[i].radius * k : radius;
+    if (shaped) own = Math.min(own, 0.25 * Math.min(cell.w, cell.h)); // con 100 piezas, esquinas proporcionadas
     roundedPath(ctx, cell, own);
     if (filled) {
       ctx.clip();
@@ -250,8 +306,31 @@ function drawLayer(ctx, style, photos, opts, part) {
     }
     ctx.restore();
   });
+  if (shaped) ctx.restore();
 
+  if (shaped && content) {
+    const inset = shapeInsetRect(style, W, H);
+    if (inset) {
+      ctx.save();
+      ctx.lineWidth = Math.max(1, 1.5 * k);
+      ctx.strokeStyle = decorColor(decor, bg);
+      ctx.strokeRect(inset.x, inset.y, inset.w, inset.h);
+      ctx.restore();
+    }
+  }
   if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text, opts.fonts));
+  if (shaped && markers && featured.size) {
+    ctx.save();
+    ctx.lineWidth = Math.max(2, W / 220);
+    ctx.strokeStyle = ACENTO;
+    featured.forEach((i) => {
+      if (!cells[i]) return;
+      const c = cells[i], lw = ctx.lineWidth / 2;
+      roundedPath(ctx, { x: c.x + lw, y: c.y + lw, w: c.w - 2 * lw, h: c.h - 2 * lw }, Math.min(radius, 0.25 * Math.min(c.w, c.h)));
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
   ctx.restore();
 }
 

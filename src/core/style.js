@@ -1,4 +1,5 @@
 import { isDecorFont } from './fonts.js';
+import { COUNTRIES } from '../data/countries.js';
 
 const EPS = 1e-6;
 const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
@@ -10,6 +11,7 @@ export const FADE_SIZE = { min: 0.05, max: 0.8 };
 export const BACKDROP_BLUR_MAX = 40;
 export const CELL_RADIUS_MAX = 200;
 export const STYLE_FORMATS = ['9:16', '4:5', '1:1'];
+export const SHAPE_COUNTRIES = Object.keys(COUNTRIES); // 'colombia', 'espana'
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const ID = /^[a-z0-9-]{1,40}$/;
 
@@ -45,7 +47,22 @@ export function validateStyle(style) {
       }
     });
   }
-  if (!Array.isArray(style.cells) || style.cells.length < 1) {
+  const hasShape = 'shape' in style;
+  if (hasShape) {
+    const sh = style.shape;
+    if (!sh || typeof sh !== 'object' || Array.isArray(sh)) errors.push('shape debe ser un objeto { country, box }');
+    else {
+      if (!SHAPE_COUNTRIES.includes(sh.country)) errors.push(`shape.country debe ser ${SHAPE_COUNTRIES.join(' o ')}`);
+      const b = sh.box;
+      if (!b || typeof b !== 'object' || Array.isArray(b) || ![b.x, b.y, b.w, b.h].every(isNum)
+        || b.w <= 0 || b.h <= 0 || b.x < 0 || b.y < 0 || b.x + b.w > 1 + EPS || b.y + b.h > 1 + EPS) {
+        errors.push('shape.box debe ser { x, y, w, h } dentro de 0..1 con w y h > 0');
+      }
+    }
+  }
+  if (hasShape && Array.isArray(style.cells) && style.cells.length === 0) {
+    // Estilo de país: las piezas se calculan del número de fotos (core/mosaic.js).
+  } else if (!Array.isArray(style.cells) || style.cells.length < 1) {
     errors.push('se necesita al menos 1 celda');
   } else if (style.cells.length > MAX_CELLS) {
     errors.push(`máximo ${MAX_CELLS} celdas`);

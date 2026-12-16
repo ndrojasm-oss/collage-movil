@@ -7,6 +7,7 @@ import { clampView } from './fit.js';
 import { isFontId } from './fonts.js';
 import { isFrameId } from './frames.js';
 import { MAX_OVERLAYS, clampUnit, clampScale, clampOpacity } from './overlays.js';
+import { MAX_FEATURED } from './mosaic.js';
 import {
   createState, FONT_SLOTS, FORMATS, SLIDE_COUNTS, CAROUSEL_FORMAT, stylesForFormat, carouselStylesFor,
 } from '../ui/steps.js';
@@ -49,6 +50,7 @@ export function serializeState(state) {
     text: s.text ? { title: s.text.title, subtitle: s.text.subtitle } : undefined,
     fonts: s.fonts ? { ...s.fonts } : {},
     backdropPhotoId: s.backdropPhotoId ?? null,
+    featured: s.featured instanceof Set ? [...s.featured] : [],
     exportFrame: isFrameId(s.exportFrame) ? s.exportFrame : 'none',
     caption: s.caption ? { enabled: !!s.caption.enabled, place: s.caption.place } : undefined,
     overlays: (Array.isArray(s.overlays) ? s.overlays : []).map((o) => ({
@@ -139,6 +141,9 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
   for (const o of ovById.values()) ovOut.push({ ...o, x: 0.5, y: 0.5, scale: 0.35, opacity: 1 }); // sin datos: valores por defecto
   state.overlays = ovOut.slice(0, MAX_OVERLAYS);
   state.exportFrame = isFrameId(d.exportFrame) ? d.exportFrame : 'none';
+  // Destacadas (mapas): solo ids de fotos restauradas, hasta 10. Proyecto antiguo -> ninguna.
+  const ids = new Set(out.map((p) => p.id));
+  state.featured = new Set((Array.isArray(d.featured) ? d.featured : []).filter((id) => ids.has(id)).slice(0, MAX_FEATURED));
   state.backdropPhotoId = typeof d.backdropPhotoId === 'string' && out.some((p) => p.id === d.backdropPhotoId) ? d.backdropPhotoId : null;
   return state;
 }

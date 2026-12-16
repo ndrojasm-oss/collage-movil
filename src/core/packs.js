@@ -35,6 +35,10 @@ export function sanitizeStyle(s) {
     }),
   };
   if ('slides' in s) out.slides = s.slides;
+  if (s.shape) {
+    const b = s.shape.box;
+    out.shape = { country: s.shape.country, box: { x: b.x, y: b.y, w: b.w, h: b.h } };
+  }
   if (s.backdrop) out.backdrop = { source: s.backdrop.source, blur: s.backdrop.blur };
   if (Array.isArray(s.decor)) {
     // Solo objetos simples; el renderizador ignora lo desconocido. JSON ida y vuelta: sin prototipos ni funciones.

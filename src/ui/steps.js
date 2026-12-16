@@ -7,6 +7,10 @@ import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
 import { isFontId } from '../core/fonts.js';
 import { isFrameId } from '../core/frames.js';
+import { styleCapacity, MAX_FEATURED } from '../core/mosaic.js';
+
+export { MAX_FEATURED };
+export const MSG_MAX_FEATURED = 'Puedes destacar hasta 10 fotos. Quita una para destacar otra.';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -38,6 +42,7 @@ export function createState(styles = BUILTIN_STYLES) {
     caption: { enabled: false, place: '' }, // pie con fecha y lugar (opcional)
     exportFrame: 'none', // marco al exportar (core/frames.js); no afecta a la vista de Ajustes
     overlays: [],       // sellos: imágenes encima del collage (no son fotos; ver core/overlays.js)
+    featured: new Set(), // ids de fotos destacadas en los mapas (pieza de 2x2; máx. 10)
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
 }
@@ -70,7 +75,33 @@ export function addPhotos(state, photos) {
 export function removePhoto(state, id) {
   const next = { ...state, photos: state.photos.filter((p) => p.id !== id) };
   if (state.backdropPhotoId === id) next.backdropPhotoId = null;
+  if (state.featured && state.featured.has(id)) {
+    next.featured = new Set(state.featured);
+    next.featured.delete(id);
+  }
   return next;
+}
+
+// Destacar (o dejar de destacar) una foto en los mapas. Con 10 ya destacadas, o un id que no es de ninguna foto,
+// devuelve el mismo estado (quien llama muestra MSG_MAX_FEATURED si estaba lleno).
+export function toggleFeatured(state, id) {
+  if (!state.photos.some((p) => p.id === id)) return state;
+  const cur = state.featured instanceof Set ? state.featured : new Set();
+  const featured = new Set(cur);
+  if (featured.has(id)) featured.delete(id);
+  else if (featured.size >= MAX_FEATURED) return state;
+  else featured.add(id);
+  return { ...state, featured };
+}
+
+// Mezclar: otro orden de las fotos (Fisher-Yates con `rng`, Math.random en la app). Las destacadas siguen siéndolo.
+export function shufflePhotos(state, rng = Math.random) {
+  const photos = state.photos.slice();
+  for (let i = photos.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rng() * (i + 1)));
+    [photos[i], photos[j]] = [photos[j], photos[i]];
+  }
+  return { ...state, photos };
 }
 
 // Foto de fondo de los estilos con backdrop 'chosen'. Un id que no es de ninguna foto no cambia nada.
@@ -200,7 +231,7 @@ export function formatSize(format, longSide = 1080) {
   return { width: Math.round((longSide * a) / b), height: longSide };
 }
 
-// Fotos que no caben en las celdas del estilo (se avisa, nunca es error).
+// Fotos que no caben en las celdas del estilo (se avisa, nunca es error). En los mapas, las que pasan de 100.
 export function leftOutPhotos(state, styles = BUILTIN_STYLES) {
   return leftOutOrder(state, styles).map((i) => state.photos[i]);
 }
@@ -208,7 +239,7 @@ export function leftOutPhotos(state, styles = BUILTIN_STYLES) {
 function leftOutOrder(state, styles) {
   const style = styles.find((s) => s.id === state.styleId);
   if (!style) return [];
-  return splitBackdrop(style, state.photos, state.backdropPhotoId).indices.slice(style.cells.length);
+  return splitBackdrop(style, state.photos, state.backdropPhotoId).indices.slice(styleCapacity(style));
 }
 
 // Quita una foto y la devuelve, para que quien llama libere su bitmap.
@@ -264,7 +295,7 @@ export function captionText(state, styles = ALL_STYLES) {
   let used = state.photos;
   if (style) {
     const sp = splitBackdrop(style, state.photos, state.backdropPhotoId);
-    used = sp.cells.slice(0, style.cells.length);
+    used = sp.cells.slice(0, styleCapacity(style));
     if (sp.backdrop && !used.includes(sp.backdrop)) used = [...used, sp.backdrop];
   }
   return formatCaption(used.map((p) => p.date), state.caption.place);
