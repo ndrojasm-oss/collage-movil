@@ -5,13 +5,13 @@ import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH
 import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
-  createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, MAX_PHOTO_SIDE, THUMB_SIDE,
+  createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
   ProjectStoreError, createSaveQueue, hasWorkToSave, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
-import { samplePhoto, forgetSamples } from './sample.js';
+import { samplePhoto, forgetSamples, retainSamples } from './sample.js';
 import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import {
@@ -45,7 +45,6 @@ let styleTab = 'incluidos'; // 'incluidos' | 'nuevos' en el paso Estilo
 let newStylesCount = 0;     // estilos añadidos en la última sincronización (aviso discreto)
 const REF_WIDTH = 1080; // gap y esquinas se expresan sobre un lienzo de 1080 px de ancho
 let state = createState(BUILTIN_STYLES);
-let nextId = 1;
 let loadError = '';
 let frame = 0;
 
@@ -111,7 +110,7 @@ function drawOpts(canvas) {
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text,
-    caption: isCarousel() ? '' : captionText(state),
+    caption: isCarousel() ? '' : captionText(state, allStyles()),
   };
 }
 function sizeCanvas(canvas, cssMaxW, cssMaxH, format) {
@@ -360,7 +359,7 @@ function syncPalette() {
   const key = state.photos.map((p) => p.id).join(',');
   if (key === paletteKey && state.palette) return;
   paletteKey = key;
-  forgetSamples(state.photos.map((p) => p.id));
+  retainSamples(state.photos.map((p) => p.id));
   const colors = dominantColors(mergePixels(state.photos.map(samplePhoto)), 5);
   state = setPalette(state, suggestPalette(colors));
 }
@@ -399,7 +398,7 @@ function stepFotos() {
       try {
         const p = await loadPhoto(f);
         const date = await readPhotoDate(f).catch(() => null);
-        loaded.push({ id: `p${nextId++}`, name: f.name, ...p, ...(date ? { date } : {}) });
+        loaded.push({ id: newPhotoId(), name: f.name, ...p, ...(date ? { date } : {}) });
       } catch {
         failed.push(f.name || 'sin nombre');
       }
@@ -994,7 +993,6 @@ async function openProject(id, actions) {
     dropCurrent();
     styleTab = isInstalledId(next.styleId) ? 'nuevos' : 'incluidos';
     blobCache = new Map(rec.photos.map((ph) => [ph.id, ph.blob]));
-    decoded.forEach((p) => { const n = /^p(\d+)$/.exec(p.id); if (n) nextId = Math.max(nextId, Number(n[1]) + 1); });
     project = { id: rec.id, name: rec.name };
     state = next.photos.length ? next : { ...next, step: 1 };
     leaveProjects();

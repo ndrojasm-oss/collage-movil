@@ -22,7 +22,13 @@ export function samplePhoto(photo) {
   return data;
 }
 
+/** Olvida las muestras de estas fotos (las que se descartan). */
 export function forgetSamples(ids) {
+  for (const id of ids) cache.delete(id);
+}
+
+/** Olvida las muestras de todas las fotos salvo las dadas. */
+export function retainSamples(ids) {
   const keep = new Set(ids);
   for (const id of [...cache.keys()]) if (!keep.has(id)) cache.delete(id);
 }

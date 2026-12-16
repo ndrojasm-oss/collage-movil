@@ -203,6 +203,13 @@ export function newProjectId() {
   return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** Id de foto único entre sesiones (los proyectos guardados conservan los suyos; los antiguos 'p1' siguen valiendo). */
+export function newPhotoId() {
+  const c = globalThis.crypto;
+  if (c && c.randomUUID) return c.randomUUID();
+  return `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
  * Almacén de proyectos. Cada proyecto: { id, name, updatedAt, data, thumb: Blob, photos: [{ id, blob }] }.
  * Los datos y la miniatura van en 'projects'; cada foto en 'blobs' con clave `${proyecto}/${foto}`.
