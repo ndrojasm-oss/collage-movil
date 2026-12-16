@@ -18,10 +18,10 @@ import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily, fontLoadSpec } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
 import { samplePhoto, forgetSamples, retainSamples } from './sample.js';
-import { fitCover } from '../core/fit.js';
+import { fitCover, normalizeRotate } from '../core/fit.js';
 import {
-  LONG_PRESS_MS, FEATURE_PRESS_MS, FEATURE_MOVE_PX, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
-  panDeltaForDrag, clientToCanvas, exceedsTolerance,
+  LONG_PRESS_MS, FEATURE_PRESS_MS, FEATURE_MOVE_PX, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, pinchRotate,
+  panDeltaForDrag, clientToCanvas, exceedsTolerance, angleDelta, ROTATE_DEADZONE_DEG,
 } from './gestures.js';
 import { setupPwa } from './pwa.js';
 import { FILTERS } from '../core/filters.js';
@@ -38,6 +38,7 @@ import {
   ALL_STYLES, COLLAGE_STYLES, CAROUSEL_LIST, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
+  selectPhoto, setPhotoRotation, straightenPhoto, resetPhotoView,
   toggleFeatured, shufflePhotos, slotSummary, slotLabel, overflowPreview, overflowMessage, smartCropProgress, PHOTOS_HINT, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
@@ -182,6 +183,13 @@ function currentCells(W, H) {
 }
 // Índice en state.photos de la foto de cada celda del estilo actual (la foto de fondo elegida no ocupa celda).
 const cellPhotoIdx = () => splitBackdrop(styleById(state.styleId), state.photos, state.backdropPhotoId).indices;
+// Celda de la foto seleccionada (panel Giro), o -1 si no hay o ya no está en una celda.
+function selectedCell() {
+  const id = state.selectedPhotoId;
+  if (id == null) return -1;
+  const pi = state.photos.findIndex((p) => p.id === id);
+  return pi < 0 ? -1 : cellPhotoIdx().indexOf(pi);
+}
 // refreshTiles=false cuando solo cambia el filtro: las miniaturas no dependen de él.
 function schedulePreview(refreshTiles = true) {
   if (refreshTiles && document.querySelector('.ftile')) scheduleTiles();
@@ -191,7 +199,7 @@ function schedulePreview(refreshTiles = true) {
     const c = $('#preview');
     if (c) {
       repaintWhenFontsLoad();
-      paint(c, styleById(state.styleId), state.photos, { preview: true });
+      paint(c, styleById(state.styleId), state.photos, { preview: true, selected: selectedCell() });
       drawSeams(c);
       if (dragOverlay) drawDragOverlay(c);
     }
@@ -298,7 +306,12 @@ function attachGestures(canvas) {
         return;
       }
       const idx = hitCell(previewCells(canvas), p.x, p.y);
-      if (idx < 0 || idx >= cellPhotoIdx().length) return; // celda vacía o fuera: nada que mover
+      if (idx < 0 || idx >= cellPhotoIdx().length) { // celda vacía o fuera: nada que mover; un toque quita la selección
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, p);
+        g = { mode: 'void', cell: -1, startCx: p.cx, startCy: p.cy };
+        return;
+      }
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
       const onMap = mapStyle();
@@ -327,6 +340,8 @@ function attachGestures(canvas) {
       clearTimeout(gestureTimer); gestureTimer = 0;
       const [a, b] = two();
       g.mode = 'pinch'; g.lastDist = dist(a, b); g.lastMid = mid(a, b);
+      // Giro: se mide desde aquí y solo empieza pasada la zona muerta, para que un pellizco no tuerza la foto.
+      g.startPair = [a, b]; g.lastPair = null;
     }
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -339,6 +354,7 @@ function attachGestures(canvas) {
       schedulePreview(false);
       return;
     }
+    if (g.mode === 'void') return;
     if (g.mode === 'ovpinch') {
       const [a, b] = two();
       const m = mid(a, b), dd = dist(a, b);
@@ -380,16 +396,32 @@ function attachGestures(canvas) {
       const m = mid(a, b), dd = dist(a, b), cell = cells[g.cell];
       const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
       const anchor = { x: (m.x - cell.x) / cell.w, y: (m.y - cell.y) / cell.h };
-      const zoomed = zoomAround(photo.width, photo.height, cell, photo.view, ratio, anchor);
+      // Pasada la zona muerta, el giro se cuenta desde el inicio del gesto: la foto sigue a los dedos sin desfase.
+      if (!g.lastPair && g.startPair && Math.abs(angleDelta(g.startPair[0], g.startPair[1], a, b)) >= ROTATE_DEADZONE_DEG) {
+        g.rotated = true; g.lastPair = g.startPair;
+      }
+      const turn = g.lastPair ? angleDelta(g.lastPair[0], g.lastPair[1], a, b) : 0;
+      if (g.lastPair) g.lastPair = [a, b];
+      const zoomed = pinchRotate(photo.width, photo.height, cell, photo.view, ratio, turn, anchor);
       const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, m.x - g.lastMid.x, m.y - g.lastMid.y);
       g.lastDist = dd; g.lastMid = m;
       setView(applyPinch(zoomed, 1, d));
+      if (turn) syncPhotoPanel();
     }
   });
   const finish = (e) => {
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
-    if (g.mode === 'ovpinch' && pointers.size === 1) {
+    if (g.mode === 'void') {
+      const moved = exceedsTolerance(g.startCx, g.startCy, e.clientX, e.clientY);
+      reset();
+      if (!moved) setSelection(null);
+    } else if (g.mode === 'pending') {
+      // Toque corto sin moverse (antes de la pulsación larga): selecciona la foto para el panel Giro.
+      const photo = state.photos[cellPhotoIdx()[g.cell]];
+      reset();
+      if (photo) setSelection(photo.id);
+    } else if (g.mode === 'ovpinch' && pointers.size === 1) {
       g.mode = 'ov'; g.last = [...pointers.values()][0];
     } else if (g.mode === 'ov' || g.mode === 'ovpinch') {
       if (pointers.size === 0) reset();
@@ -410,7 +442,10 @@ function attachGestures(canvas) {
       }
       reset();
     } else if (g.mode === 'pinch' && pointers.size === 1) {
-      g.mode = 'pan'; g.last = [...pointers.values()][0];
+      // Tras girar con dos dedos, la foto queda seleccionada para ver y afinar su ángulo.
+      const photo = g.rotated ? state.photos[cellPhotoIdx()[g.cell]] : null;
+      g.mode = 'pan'; g.last = [...pointers.values()][0]; g.startPair = null; g.lastPair = null; g.rotated = false;
+      if (photo) setSelection(photo.id);
     } else if (pointers.size === 0) {
       reset();
     }
@@ -420,6 +455,55 @@ function attachGestures(canvas) {
   canvas.addEventListener('lostpointercapture', (e) => {
     if (pointers.has(e.pointerId)) reset(); // se perdió sin pointerup: abandonar sin intercambiar
   });
+}
+
+/* ---------- Panel de la foto seleccionada: Giro, Enderezar, Restablecer ---------- */
+const degText = (d) => `${Math.round(d)}°`;
+const selectedPhoto = () => (selectedCell() >= 0 ? state.photos.find((p) => p.id === state.selectedPhotoId) : null);
+function setSelection(id) {
+  const next = selectPhoto(state, id);
+  if (next === state) return;
+  state = next;
+  renderPhotoPanel();
+  schedulePreview(false);
+}
+function photoPanel() {
+  const photo = selectedPhoto();
+  const g = el('div', { class: 'group photo-panel', id: 'photo-panel' });
+  if (!photo) {
+    g.hidden = true;
+    return g;
+  }
+  const rot = normalizeRotate(photo.view && photo.view.rotate);
+  g.innerHTML = `<label for="s-rotate">Giro<output id="o-rotate">${degText(rot)}</output></label>`;
+  const r = el('input', { type: 'range', id: 's-rotate', min: -180, max: 180, step: 1, value: Math.round(rot), 'aria-label': 'Giro de la foto' });
+  const id = photo.id;
+  r.addEventListener('input', () => {
+    state = setPhotoRotation(state, id, Number(r.value));
+    $('#o-rotate').textContent = degText(Number(r.value));
+    schedulePreview(false);
+  });
+  const row = el('div', { class: 'smart-row' });
+  const flat = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-straighten' }, 'Enderezar');
+  const reset = el('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-reset-view' }, 'Restablecer');
+  flat.addEventListener('click', () => { state = straightenPhoto(state, id); syncPhotoPanel(); schedulePreview(false); });
+  reset.addEventListener('click', () => { state = resetPhotoView(state, id); syncPhotoPanel(); schedulePreview(false); });
+  row.append(flat, reset);
+  g.append(r, row, el('p', { class: 'note' }, 'Gira con dos dedos sobre la foto o con este control. Toca fuera para terminar.'));
+  return g;
+}
+function renderPhotoPanel() {
+  const old = $('#photo-panel');
+  if (old) old.replaceWith(photoPanel());
+}
+// Solo el valor (sin rehacer el panel): durante un gesto o tras Enderezar o Restablecer.
+function syncPhotoPanel() {
+  const photo = selectedPhoto();
+  const r = $('#s-rotate'), o = $('#o-rotate');
+  if (!photo || !r || !o) return;
+  const rot = normalizeRotate(photo.view && photo.view.rotate);
+  r.value = String(Math.round(rot));
+  o.textContent = degText(rot);
 }
 
 // Destacar desde la vista previa (pulsación larga en un mapa). Con 10 ya destacadas, aviso y nada más.
@@ -1069,6 +1153,7 @@ function stepAjustes() {
   wrap.append(c);
   stage.append(wrap);
   if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
+  stage.append(photoPanel());
   const mg = mapGroup();
   if (mg) stage.append(mg);
   stage.append(smartCropGroup());

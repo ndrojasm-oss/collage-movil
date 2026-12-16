@@ -296,3 +296,7 @@ input[type="range"]:disabled { opacity: 0.35; }
 .ov-body > label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--hueso-2); }
 .ov-body > label output { font-weight: 500; color: var(--hueso-3); }
 .ov-rm { min-height: 44px; padding: 0 14px; font-size: 14px; }
+/* Panel de la foto seleccionada (Giro, Enderezar, Restablecer) */
+.photo-panel { margin-top: 14px; padding: 12px 14px 14px; border: 1px solid var(--linea); border-left: 3px solid var(--acento); border-radius: var(--r-l); background: var(--grafito-2); }
+.photo-panel[hidden] { display: none; }
+.photo-panel .note { margin-top: 10px; }
