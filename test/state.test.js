@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createState, canAdvance, advance, back, goTo, addPhotos, removePhoto,
+  createState, STEPS, canAdvance, advance, back, goTo, addPhotos, removePhoto,
   setStyle, setFormat, formatSize, stylesForFormat, leftOutPhotos,
   takePhoto, leftOutIndices, leftOutMessage, setFilter,
 } from '../src/ui/steps.js';
@@ -9,10 +9,19 @@ import { BUILTIN_STYLES } from '../src/styles/builtin.js';
 
 const ph = (id) => ({ id, width: 100, height: 100 });
 
-test('avanzar sin fotos no pasa del paso 1', () => {
+test('el primer paso es Estilo y se puede avanzar sin fotos', () => {
   const s = createState(BUILTIN_STYLES);
+  assert.deepEqual(STEPS, ['Estilo', 'Fotos', 'Ajustes', 'Exportar']);
+  assert.equal(canAdvance(s), true);
+  assert.equal(advance(s).step, 2);
+});
+
+test('en el paso Fotos hace falta una foto para avanzar', () => {
+  const s = advance(createState(BUILTIN_STYLES));
+  assert.equal(s.step, 2);
   assert.equal(canAdvance(s), false);
-  assert.equal(advance(s).step, 1);
+  assert.equal(advance(s).step, 2);
+  assert.equal(canAdvance(addPhotos(s, [ph('a')])), true);
 });
 
 test('con fotos se avanza hasta el paso 4 y no más', () => {
@@ -20,7 +29,9 @@ test('con fotos se avanza hasta el paso 4 y no más', () => {
   for (let i = 0; i < 6; i++) s = advance(s);
   assert.equal(s.step, 4);
   assert.equal(back(s).step, 3);
-  assert.equal(goTo(createState(BUILTIN_STYLES), 3).step, 1);
+  assert.equal(goTo(createState(BUILTIN_STYLES), 3).step, 2, 'sin fotos no se pasa de Fotos');
+  assert.equal(goTo(createState(BUILTIN_STYLES), 2).step, 2);
+  assert.equal(goTo(createState(BUILTIN_STYLES), 1).step, 1);
 });
 
 test('cambiar de estilo conserva las fotos y su orden', () => {
@@ -505,4 +516,65 @@ test('shufflePhotos solo mezcla las fotos que caben en el estilo: las que quedan
 test('smartCropProgress cuenta la foto en curso y PHOTOS_HINT recuerda los mapas', () => {
   assert.equal(smartCropProgress(12, 100), 'Buscando lo importante… 12 de 100');
   assert.match(PHOTOS_HINT, /Hasta 100 fotos en los mapas/);
+});
+
+import { slotSummary, slotLabel, overflowPreview, overflowMessage } from '../src/ui/steps.js';
+import { styleCapacity, isShapeStyle } from '../src/core/mosaic.js';
+
+const photosN = (n) => Array.from({ length: n }, (_, i) => ph(`p${i}`));
+
+test('slotSummary cuenta huecos del estilo, del carrusel y de un mapa', () => {
+  const four = ALL_STYLES.find((s) => !isShapeStyle(s) && !s.slides && !s.backdrop && s.cells.length === 4);
+  let s = setStyle(createState(BUILTIN_STYLES), four.id, ALL_STYLES);
+  s = addPhotos(s, photosN(3));
+  assert.deepEqual(slotSummary(s, ALL_STYLES), { capacity: 4, count: 3, full: false, isMap: false });
+  s = addPhotos(s, photosN(1).map((p) => ({ ...p, id: 'x' })));
+  assert.equal(slotSummary(s, ALL_STYLES).full, true);
+  // carrusel: los huecos de la tira entera
+  let c = setMode(createState(BUILTIN_STYLES), 'carrusel', BUILTIN_STYLES, CAROUSEL_STYLES);
+  const cs = ALL_STYLES.find((x) => x.id === c.styleId);
+  assert.equal(slotSummary(c, ALL_STYLES).capacity, cs.cells.length);
+  assert.equal(slotSummary(c, ALL_STYLES).isMap, false);
+  // mapa: hasta 100
+  const map = ALL_STYLES.find((x) => isShapeStyle(x));
+  const m = addPhotos(setStyle(createState(BUILTIN_STYLES), map.id, ALL_STYLES), photosN(37));
+  assert.deepEqual(slotSummary(m, ALL_STYLES), { capacity: 100, count: 37, full: false, isMap: true });
+});
+
+test('slotSummary cuenta la foto de fondo elegible como un hueco más y coincide con leftOutIndices', () => {
+  for (const style of ALL_STYLES) {
+    let s = setStyle(createState(BUILTIN_STYLES), style.id, ALL_STYLES);
+    if (style.slides) s = setMode({ ...s, slides: style.slides }, 'carrusel', BUILTIN_STYLES, CAROUSEL_STYLES), s = { ...s, styleId: style.id };
+    const cap = slotSummary(s, ALL_STYLES).capacity;
+    for (const n of [1, cap - 1, cap, cap + 3]) {
+      if (n < 1) continue;
+      const t = addPhotos(s, photosN(n));
+      assert.equal(overflowPreview(t, ALL_STYLES), leftOutIndices(t, ALL_STYLES).length, `${style.id} con ${n}`);
+      assert.equal(overflowPreview(t, ALL_STYLES), Math.max(0, n - cap), `${style.id} con ${n}: capacidad ${cap}`);
+    }
+  }
+  const chosen = ALL_STYLES.find((x) => x.backdrop && x.backdrop.source === 'chosen');
+  if (chosen) assert.equal(slotSummary(setStyle(createState(BUILTIN_STYLES), chosen.id, ALL_STYLES), ALL_STYLES).capacity, styleCapacity(chosen) + 1);
+});
+
+test('slotLabel da los textos exactos', () => {
+  assert.equal(slotLabel({ capacity: 6, count: 4, full: false, isMap: false }), 'Este estilo tiene 6 huecos · 4 de 6');
+  assert.equal(slotLabel({ capacity: 6, count: 0, full: false, isMap: false }), 'Este estilo tiene 6 huecos · 0 de 6');
+  assert.equal(slotLabel({ capacity: 100, count: 37, full: false, isMap: true }), 'Hasta 100 fotos · 37');
+});
+
+test('overflowPreview cuenta las que quedarían fuera al cambiar a un estilo con menos huecos', () => {
+  const four = ALL_STYLES.find((s) => !isShapeStyle(s) && !s.slides && !s.backdrop && s.cells.length === 4);
+  let s = addPhotos(setStyle(createState(BUILTIN_STYLES), four.id, ALL_STYLES), photosN(6));
+  assert.equal(overflowPreview(s, ALL_STYLES), 2);
+  assert.equal(s.photos.length, 6, 'no se pierde ninguna');
+  assert.equal(overflowPreview(addPhotos(createState(BUILTIN_STYLES), []), ALL_STYLES), 0);
+  assert.equal(overflowMessage(0), '');
+  assert.equal(overflowMessage(1), 'Con este estilo quedaría fuera 1 foto.');
+  assert.equal(overflowMessage(2), 'Con este estilo quedarían fuera 2 fotos.');
+});
+
+test('un proyecto restaurado abre en Ajustes (paso 3)', async () => {
+  const { restoreState } = await import('../src/core/projects.js');
+  assert.equal(restoreState({ styleId: BUILTIN_STYLES[0].id }, [ph('a')], BUILTIN_STYLES).step, 3);
 });

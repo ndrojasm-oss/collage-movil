@@ -8,12 +8,12 @@ import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
 import { isFontId } from '../core/fonts.js';
 import { isFrameId } from '../core/frames.js';
-import { styleCapacity, MAX_FEATURED } from '../core/mosaic.js';
+import { styleCapacity, isShapeStyle, MAX_FEATURED } from '../core/mosaic.js';
 
 export { MAX_FEATURED };
 export const MSG_MAX_FEATURED = 'Puedes destacar hasta 10 fotos. Quita una para destacar otra.';
 
-export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
+export const STEPS = ['Estilo', 'Fotos', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
 // Estilos que trae la app por modo: los 12 incluidos y después los inspirados (mapas, polaroids, marcos...).
 export const COLLAGE_STYLES = [...BUILTIN_STYLES, ...INSPIRED_STYLES];
@@ -53,7 +53,7 @@ export function createState(styles = BUILTIN_STYLES) {
 
 export function canAdvance(state) {
   if (state.step >= 4) return false;
-  if (state.step === 1) return state.photos.length > 0;
+  if (state.step === 2) return state.photos.length > 0;
   return true;
 }
 
@@ -68,7 +68,7 @@ export function back(state) {
 // Ir a un paso concreto: solo hacia atrás o hasta el que se puede alcanzar.
 export function goTo(state, step) {
   if (!Number.isInteger(step) || step < 1 || step > 4) return state;
-  if (step > 1 && state.photos.length === 0) return { ...state, step: 1 };
+  if (step > 2 && state.photos.length === 0) return { ...state, step: 2 };
   return { ...state, step };
 }
 
@@ -136,7 +136,7 @@ export function smartCropProgress(k, n) {
   return `Buscando lo importante… ${k} de ${n}`;
 }
 
-// Ayuda del paso 1: el estilo (y el mapa) se elige después de las fotos.
+// Ayuda del paso Fotos: el estilo (y el mapa) ya se eligió antes.
 export const PHOTOS_HINT = 'Puedes elegir varias a la vez. Hasta 100 fotos en los mapas';
 
 // Foto de fondo de los estilos con backdrop 'chosen'. Un id que no es de ninguna foto no cambia nada.
@@ -275,6 +275,29 @@ function leftOutOrder(state, styles) {
   const style = styles.find((s) => s.id === state.styleId);
   if (!style) return [];
   return splitBackdrop(style, state.photos, state.backdropPhotoId).indices.slice(styleCapacity(style));
+}
+
+// Huecos del estilo actual para el contador del paso Fotos. `capacity` cuenta también la foto de fondo elegible
+// (no ocupa celda pero es una foto más); en los mapas es 100. Coincide con leftOutIndices.
+export function slotSummary(state, styles = ALL_STYLES) {
+  const style = styles.find((s) => s.id === state.styleId);
+  const isMap = isShapeStyle(style);
+  const capacity = style ? styleCapacity(style) + (style.backdrop && style.backdrop.source === 'chosen' ? 1 : 0) : 0;
+  const count = state.photos.length;
+  return { capacity, count, full: capacity > 0 && count >= capacity, isMap };
+}
+export function slotLabel(summary) {
+  const { capacity, count, isMap } = summary;
+  if (isMap) return `Hasta ${capacity} fotos · ${count}`;
+  return `Este estilo tiene ${capacity} ${capacity === 1 ? 'hueco' : 'huecos'} · ${count} de ${capacity}`;
+}
+// Cuántas fotos quedarían fuera con el estilo actual (aviso del paso Estilo cuando ya hay fotos).
+export function overflowPreview(state, styles = ALL_STYLES) {
+  return leftOutOrder(state, styles).length;
+}
+export function overflowMessage(n) {
+  if (!(n > 0)) return '';
+  return n === 1 ? 'Con este estilo quedaría fuera 1 foto.' : `Con este estilo quedarían fuera ${n} fotos.`;
 }
 
 // Quita una foto y la devuelve, para que quien llama libere su bitmap.

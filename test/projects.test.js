@@ -393,7 +393,7 @@ test('restoreState reconoce un estilo de pack instalado y, si falta, vuelve al p
 
 import { shouldAutosave, createAutosaver } from '../src/core/projects.js';
 
-test('shouldAutosave: solo con fotos y desde el paso 2', () => {
+test('shouldAutosave: solo con fotos y desde el paso 2 (Fotos)', () => {
   const s = createState(BUILTIN_STYLES);
   const withPhoto = { ...s, photos: [{ id: 'a', width: 1, height: 1 }] };
   assert.equal(shouldAutosave(s), false);
