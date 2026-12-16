@@ -26,14 +26,16 @@ import {
 } from './gestures.js';
 import { setupPwa } from './pwa.js';
 import { FILTERS } from '../core/filters.js';
+import { FRAMES, frameLayout } from '../core/frames.js';
 import {
   exportSize, exportFileName, exportAndShare, exportAndSave, exportCarouselAndShare, exportCarouselAndSave,
+  renderFramed, paintFramed, paintFramedStrip,
   exportErrorMessage, ExportError, GENERIC_ERROR,
 } from './export.js';
 import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText, setFont,
-  formatSize, leftOutIndices, leftOutMessage, setFilter,
+  formatSize, leftOutIndices, leftOutMessage, setFilter, setExportFrame,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
@@ -931,6 +933,50 @@ function stepAjustes() {
 }
 
 /* ---------- Paso 4: Exportar ---------- */
+// Vista previa del paso Exportar: con el marco elegido (la de Ajustes nunca lleva marco).
+function paintExportPreview(c) {
+  const style = styleById(state.styleId);
+  const inner = (cv) => paint(cv, style, state.photos, { preview: false });
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (isCarousel()) paintFramedStrip(c, state.exportFrame, state.slides, inner);
+  else paintFramed(c, state.exportFrame, inner);
+  drawSeams(c);
+}
+// Dibujito de cada marco: lienzo pequeño con sus capas y un interior gris.
+function frameThumb(id) {
+  const c = document.createElement('canvas');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = 44, h = 56;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  c.style.width = `${w}px`; c.style.height = `${h}px`;
+  const g = c.getContext('2d');
+  const { inner, layers } = frameLayout(id, c.width, c.height);
+  g.fillStyle = '#3A3C42'; g.fillRect(0, 0, c.width, c.height);
+  for (const l of layers) { g.fillStyle = l.color; g.fillRect(l.x, l.y, l.w, l.h); }
+  const grad = g.createLinearGradient(inner.x, inner.y, inner.x + inner.w, inner.y + inner.h);
+  grad.addColorStop(0, '#8A8F99'); grad.addColorStop(1, '#5C6068');
+  g.fillStyle = grad; g.fillRect(inner.x, inner.y, inner.w, inner.h);
+  return c;
+}
+function frameRow(preview) {
+  const g = el('div', { class: 'group' }, '<div class="lbl">Marco</div>');
+  const row = el('div', { class: 'frames', role: 'group', 'aria-label': 'Marco' });
+  FRAMES.forEach((f) => {
+    const b = el('button', { type: 'button', class: 'ftile', 'data-frame': f.id, 'aria-pressed': String(state.exportFrame === f.id) });
+    const box = el('span', { class: 'fpv' });
+    box.append(frameThumb(f.id));
+    b.append(box, el('span', { class: 'fnm' }, f.label));
+    b.addEventListener('click', () => {
+      state = setExportFrame(state, f.id);
+      row.querySelectorAll('.ftile').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      paintExportPreview(preview);
+    });
+    row.append(b);
+  });
+  g.append(row);
+  return g;
+}
 function stepExportar() {
   const card = el('div', { class: 'export-card' });
   const c = document.createElement('canvas');
@@ -940,9 +986,9 @@ function stepExportar() {
   } else {
     sizeCanvas(c, 300, Math.round(window.innerHeight * 0.4), state.format);
   }
-  paint(c, styleById(state.styleId), state.photos, { preview: false });
-  drawSeams(c);
+  paintExportPreview(c);
   card.append(c);
+  card.append(frameRow(c));
   const hasPhotos = state.photos.length > 0;
   const share = el('button', { type: 'button', class: 'btn btn-primary', 'data-action': 'share' }, 'Compartir');
   const save = el('button', { type: 'button', class: 'btn btn-quiet', 'data-action': 'save' }, 'Guardar en el móvil');
@@ -983,13 +1029,16 @@ async function runExport(action, buttons, pressed, status) {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
     await ensureFonts(fontsInUse()); // nunca se exporta con la letra de reserva (con tope de tiempo)
     const { w, h } = carousel ? panoramaSize(slides) : exportSize(state.format);
-    big = document.createElement('canvas');
-    big.width = w; big.height = h;
-    if (!big.getContext('2d')) throw new ExportError(GENERIC_ERROR);
-    paint(big, styleById(state.styleId), state.photos, { preview: false });
+    const style = styleById(state.styleId);
+    const inner = (cv) => paint(cv, style, state.photos, { preview: false });
+    // Collage: el marco se dibuja en el lienzo final y el collage entra escalado en su interior (mismo tamaño de archivo).
+    // Carrusel: la franja se pinta entera sin marco y cada lámina se enmarca al cortarla.
+    big = carousel
+      ? (() => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; if (!cv.getContext('2d')) throw new ExportError(GENERIC_ERROR); inner(cv); return cv; })()
+      : renderFramed(state.exportFrame, w, h, inner);
     const name = exportFileName(new Date());
     let result;
-    if (carousel) result = await (action === 'share' ? exportCarouselAndShare : exportCarouselAndSave)(big, slides, name);
+    if (carousel) result = await (action === 'share' ? exportCarouselAndShare : exportCarouselAndSave)(big, slides, name, globalThis, { frame: state.exportFrame });
     else result = await (action === 'share' ? exportAndShare : exportAndSave)(big, name);
     const what = carousel ? 'carrusel' : 'collage';
     if (result === 'shared') status.textContent = `Listo, ${what} compartido`;
