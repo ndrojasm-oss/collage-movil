@@ -271,3 +271,12 @@ test('validateStyle: un carrusel no admite layouts e inFrame es booleano', () =>
   assert.equal(validateStyle(mk(true)).ok, true);
   assert.equal(validateStyle(mk('si')).ok, false);
 });
+
+test('validateStyle: un carrusel no puede ser un mapa (shape con slides)', () => {
+  const pais = { ...base(), cells: [], shape: { country: 'colombia', box: { x: 0.1, y: 0.05, w: 0.8, h: 0.7 } } };
+  assert.equal(validateStyle(pais).ok, true);
+  const car = { ...pais, formats: ['4:5'], slides: 2 };
+  const v = validateStyle(car);
+  assert.equal(v.ok, false);
+  assert.ok(v.errors.some((e) => /carrusel/.test(e) && /shape/.test(e)), v.errors.join());
+});

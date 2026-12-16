@@ -331,3 +331,10 @@ test('sanitizeStyle no copia layouts en un carrusel', () => {
   const s = style('car-lay', 1, { formats: ['4:5'], slides: 2, layouts: { '4:5': { decor: [] } } });
   assert.ok(!('layouts' in sanitizeStyle(s)));
 });
+
+test('sanitizeStyle no copia shape en un carrusel', () => {
+  const s = sanitizeStyle({ id: 'c', name: 'C', version: 1, formats: ['4:5'], background: '#000000', cells: [{ x: 0, y: 0, w: 1, h: 1 }], slides: 2,
+    shape: { country: 'colombia', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } } });
+  assert.equal('shape' in s, false);
+  assert.equal(s.slides, 2);
+});

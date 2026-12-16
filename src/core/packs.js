@@ -43,7 +43,7 @@ export function sanitizeStyle(s) {
     cells: s.cells.map(copyCell),
   };
   if ('slides' in s) out.slides = s.slides;
-  if (s.shape) out.shape = { country: s.shape.country, box: copyBox(s.shape.box) };
+  if (s.shape && !('slides' in s)) out.shape = { country: s.shape.country, box: copyBox(s.shape.box) }; // un carrusel no es un mapa
   if (s.backdrop) out.backdrop = { source: s.backdrop.source, blur: s.backdrop.blur };
   if (Array.isArray(s.decor)) out.decor = copyDecor(s.decor);
   if (isObj(s.layouts) && !('slides' in s)) { // un carrusel no lleva layouts

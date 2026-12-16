@@ -66,6 +66,7 @@ export function validateStyle(style) {
   if ('layouts' in style && 'slides' in style) errors.push('un carrusel no admite layouts (sus celdas son de la franja entera)');
   else if ('layouts' in style) errors.push(...layoutErrors(style));
   const hasShape = 'shape' in style;
+  if (hasShape && 'slides' in style) errors.push('un carrusel no admite shape (los mapas solo son collages)');
   if (hasShape) {
     const sh = style.shape;
     if (!sh || typeof sh !== 'object' || Array.isArray(sh)) errors.push('shape debe ser un objeto { country, box }');
