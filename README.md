@@ -18,6 +18,8 @@ GitHub Pages sirve gratis la app como una web. Pasos:
 
    (cambia `<usuario>` por tu nombre de usuario de GitHub y `<repo>` por el nombre del repositorio).
 
+La primera publicación puede tardar unos minutos en estar disponible. Cuando subas una versión nueva, la app mostrará el aviso "Hay una versión nueva": púlsalo o recarga la página una vez para usarla.
+
 No hace falta cambiar ninguna dirección dentro del código: la app busca sus packs con una ruta relativa y funciona en cualquier sub-ruta de GitHub Pages.
 
 ## Instalarla en Android

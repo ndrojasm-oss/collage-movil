@@ -3,8 +3,8 @@
 // Una actualización nunca borra ni rompe lo ya guardado: un estilo nuevo solo sustituye al anterior
 // si valida y tiene versión mayor. Sin conexión no se toca nada.
 //
-// Formato del índice (packs/packs.json):  { "packs": [ { "url": "ejemplo-1.json" } ] }
-// Formato de un pack (packs/ejemplo-1.json): { "id", "name", "version", "styles": [ estilo, ... ] }
+// Formato del índice (packs/packs.json):  { "packs": [ { "url": "viajes.json" } ] }
+// Formato de un pack (packs/viajes.json): { "id", "name", "version", "styles": [ estilo, ... ] }
 import { validateStyle } from './style.js';
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
