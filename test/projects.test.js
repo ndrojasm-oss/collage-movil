@@ -599,3 +599,26 @@ test('decodeProjectPhotos pasa a decode la posición y el total de fotos guardad
   await decodeProjectPhotos(stored, new Map(), async (blob, index, count) => { seen.push([blob, index, count]); return { width: 1, height: 1 }; });
   assert.deepEqual(seen, [[1, 0, 3], [2, 1, 3], [3, 2, 3]]);
 });
+
+test('projects guarda y restaura rotate; proyecto antiguo → 0', () => {
+  let s = createState(BUILTIN_STYLES);
+  s = { ...s, selectedPhotoId: 'a', photos: [
+    ph('a', { view: { zoom: 2, panX: 0.3, panY: -0.2, rotate: -33.5 } }),
+    ph('b', { view: { zoom: 1.5, panX: -0.5, panY: 0.1 } }),
+  ] };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.equal(data.photos[0].view.rotate, -33.5);
+  assert.equal('rotate' in data.photos[1].view, false);
+  assert.equal('selectedPhotoId' in data, false);
+  const back = restoreState(data, [ph('a'), ph('b')]);
+  assert.deepEqual(back.photos[0].view, { zoom: 2, panX: 0.3, panY: -0.2, rotate: -33.5 });
+  assert.deepEqual(back.photos[1].view, { zoom: 1.5, panX: -0.5, panY: 0.1 });
+  assert.equal(back.selectedPhotoId ?? null, null);
+  // fuera de rango o inválido: se limita o se ignora
+  const odd = restoreState({ ...data, photos: [
+    { id: 'a', width: 400, height: 300, view: { zoom: 2, panX: 0, panY: 0, rotate: 999 } },
+    { id: 'b', width: 400, height: 300, view: { zoom: 2, panX: 0, panY: 0, rotate: 'x' } },
+  ] }, [ph('a'), ph('b')]);
+  assert.equal(odd.photos[0].view.rotate, 180);
+  assert.deepEqual(odd.photos[1].view, { zoom: 2, panX: 0, panY: 0 });
+});
