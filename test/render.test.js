@@ -813,3 +813,21 @@ test('con paleta, el marco sólido no cambia de color; sin paleta los textos con
   const { seen } = textColors(st, { ...base, width: 1080, height: 1920, text: { title: 'Hola' } });
   assert.deepEqual(seen, ['#FAF8F4']);
 });
+
+import { fitCover } from '../src/core/fit.js';
+test('el fondo con foto se dibuja centrado sin el encuadre (view) de la foto: vista previa y exportación coinciden', () => {
+  clearBackdropCache();
+  const panned = withId('V', { width: 400, height: 300, view: { zoom: 2, panX: 1, panY: -1 } });
+  // sin difuminar: va directo al lienzo
+  const a = gradCtx();
+  renderCollage(a, bdPlain({ source: 'first', blur: 0 }), [panned], { ...base });
+  const centred = fitCover(400, 300, { w: 1080, h: 1350 });
+  assert.deepEqual(draws(a)[0].slice(2, 6), [centred.sx, centred.sy, centred.sw, centred.sh]);
+  // difuminado: en el lienzo intermedio, tampoco usa view
+  const { made, createCanvas } = layers();
+  renderCollage(gradCtx(), bdPlain({ source: 'first', blur: 10 }), [panned], { ...base, preview: true, createCanvas });
+  const d = made[0].ctx.calls.find((c) => c[0] === 'drawImage');
+  const m = Math.ceil(10 * 3);
+  const c2 = fitCover(400, 300, { w: 1080 + 2 * m, h: 1350 + 2 * m });
+  assert.deepEqual(d.slice(2, 6), [c2.sx, c2.sy, c2.sw, c2.sh]);
+});

@@ -154,9 +154,12 @@ export function clearBackdropCache() {
 }
 
 // Dibuja la foto en modo cover sobre w x h, con un margen para que el desenfoque no deje bordes claros.
+// Siempre centrada y SIN el encuadre (view) de la foto: el view es de su celda (en 'first' la misma foto está en la
+// celda 0 y se mueve allí); así el fondo no cambia al encuadrar y la caché de la vista previa (foto + tamaño +
+// blur) siempre coincide con la exportación.
 function drawCover(g, photo, w, h, margin) {
   const dw = w + margin * 2, dh = h + margin * 2;
-  const s = fitCover(photo.width, photo.height, { w: dw, h: dh }, photo.view);
+  const s = fitCover(photo.width, photo.height, { w: dw, h: dh });
   g.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, 0 - margin, 0 - margin, dw, dh);
 }
 
