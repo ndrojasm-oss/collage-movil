@@ -11,9 +11,10 @@ async function byFaces(bitmap) {
   const faces = await detector.detect(bitmap);
   const w = bitmap.width, h = bitmap.height;
   if (!(w > 0 && h > 0)) return null;
-  return unionBox((faces || []).map((f) => f.boundingBox && ({
+  const u = unionBox((faces || []).map((f) => f.boundingBox && ({
     x: f.boundingBox.x / w, y: f.boundingBox.y / h, w: f.boundingBox.width / w, h: f.boundingBox.height / h,
   })));
+  return u ? { ...u, source: 'face' } : null;
 }
 
 function bySaliency(bitmap) {

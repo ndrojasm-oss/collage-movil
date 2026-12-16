@@ -3,6 +3,10 @@
 import { fitCover, MAX_ZOOM } from './fit.js';
 
 const MARGIN = 0.18; // aire alrededor del foco, como fracción de su tamaño, por cada lado
+const FACE_MAX_ZOOM = 2.5;     // caras: nunca un primer plano de la cabeza sola
+const SALIENCY_MAX_ZOOM = 2;   // saliencia: menos fiable, encuadre prudente
+const SALIENCY_MIN_BOX = 0.45; // caja mínima por eje (fracción de la foto)
+const DIFFUSE = 0.6;           // si más de esta fracción de píxeles es "llamativa", no hay foco
 const FLAT = 6;      // energía máxima (0..255) por debajo de la cual la imagen se considera plana
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -19,6 +23,14 @@ export function unionBox(boxes) {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
+/** Caja de una cara ampliada a cabeza y hombros (+0,5 alto arriba, +1,5 abajo, +0,5 ancho a cada lado). */
+export function expandFace(box) {
+  if (!isBox(box)) return null;
+  const x0 = clamp(box.x - 0.5 * box.w, 0, 1), x1 = clamp(box.x + 1.5 * box.w, 0, 1);
+  const y0 = clamp(box.y - 0.5 * box.h, 0, 1), y1 = clamp(box.y + 2.5 * box.h, 0, 1);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
 /**
  * Vista {zoom, panX, panY} que deja el foco dentro de la celda, centrado y con margen.
  * Foco nulo o inválido: vista centrada. El zoom nunca pasa de 4 ni baja de 1.
@@ -26,11 +38,15 @@ export function unionBox(boxes) {
 export function focusToView(focus, imgW, imgH, cell) {
   const centered = { zoom: 1, panX: 0, panY: 0 };
   if (!isBox(focus)) return centered;
+  const face = focus.source === 'face';
+  const maxZoom = face ? FACE_MAX_ZOOM : focus.source === 'saliency' ? SALIENCY_MAX_ZOOM : MAX_ZOOM;
+  if (face) focus = expandFace(focus);
+  if (!isBox(focus)) return centered;
   const base = fitCover(imgW, imgH, cell, centered);
   if (!(base.sw > 0 && base.sh > 0)) return centered;
   const fw = focus.w * imgW * (1 + 2 * MARGIN);
   const fh = focus.h * imgH * (1 + 2 * MARGIN);
-  const zoom = clamp(Math.min(base.sw / fw, base.sh / fh), 1, MAX_ZOOM);
+  const zoom = clamp(Math.min(base.sw / fw, base.sh / fh), 1, maxZoom);
   const sw = base.sw / zoom, sh = base.sh / zoom;
   const cx = (focus.x + focus.w / 2) * imgW;
   const cy = (focus.y + focus.h / 2) * imgH;
@@ -71,6 +87,9 @@ export function saliencyFocus(img) {
   }
   if (!(max >= FLAT)) return null;
   const thr = max * 0.35;
+  let hot = 0;
+  for (let i = 0; i < n; i++) if (energy[i] >= thr) hot++;
+  if (hot / n > DIFFUSE) return null;
   let sum = 0, sx = 0, sy = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const e = energy[y * w + x];
@@ -87,8 +106,13 @@ export function saliencyFocus(img) {
   }
   const hw = Math.max(2 * Math.sqrt(vx / sum), 2); // medio ancho, mínimo 2 px de la miniatura
   const hh = Math.max(2 * Math.sqrt(vy / sum), 2);
-  const x0 = clamp(cx - hw, 0, w), x1 = clamp(cx + hw, 0, w);
-  const y0 = clamp(cy - hh, 0, h), y1 = clamp(cy + hh, 0, h);
-  if (!(x1 > x0 && y1 > y0)) return null;
-  return { x: x0 / w, y: y0 / h, w: (x1 - x0) / w, h: (y1 - y0) / h };
+  // Caja mínima del 45 % por eje, crecida alrededor del centroide y desplazada si se sale.
+  const grow = (c, half, size) => {
+    const len = Math.min(size, Math.max(2 * half, SALIENCY_MIN_BOX * size));
+    const a = clamp(c - len / 2, 0, size - len);
+    return [a / size, len / size];
+  };
+  const [bx, bw] = grow(cx, hw, w);
+  const [by, bh] = grow(cy, hh, h);
+  return { x: bx, y: by, w: bw, h: bh, source: 'saliency' };
 }

@@ -640,7 +640,7 @@ function smartCropGroup() {
   const undo = el('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-smartcrop-undo' }, 'Deshacer');
   undo.hidden = !state.smartCropUndo;
   const msg = el('p', { class: 'note', id: 'smartcrop-msg', role: 'status', 'aria-live': 'polite' },
-    'Centra cada foto en las personas, o en lo más llamativo si no hay caras. Todo ocurre en tu móvil.');
+    'Encuadra cada foto en lo más importante: las personas si las detecta. Todo ocurre en tu móvil.');
   go.addEventListener('click', async () => {
     go.disabled = true; undo.disabled = true;
     msg.textContent = 'Buscando a las personas...';
@@ -652,11 +652,11 @@ function smartCropGroup() {
     state = applySmartCrop(state, foci, smartCropCells());
     go.disabled = false; undo.disabled = false;
     if (state === before) {
-      msg.textContent = 'No encontré a nadie claro; dejé el encuadre como estaba';
+      msg.textContent = 'No encontré a nadie claro; dejé el encuadre como estaba.';
       return;
     }
     undo.hidden = false;
-    const n = state.smartCropUndo.length;
+    const n = state.photos.filter((p, i) => foci[i]).length;
     msg.textContent = n === 1 ? 'Encuadré 1 foto.' : `Encuadré ${n} fotos.`;
     schedulePreview();
   });

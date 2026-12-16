@@ -219,15 +219,18 @@ export function captionText(state, styles = ALL_STYLES) {
 // Solo cambia la vista de las fotos con foco y celda. Las vistas previas quedan en
 // smartCropUndo (solo en memoria; serializeState no la guarda). Sin cambios: estado igual.
 export function applySmartCrop(state, foci, cells) {
-  const previous = [];
+  // Si ya hay un deshacer, se conservan las vistas ORIGINALES (la primera pulsación manda).
+  const previous = state.smartCropUndo ? state.smartCropUndo.slice() : [];
+  let changed = 0;
   const photos = state.photos.map((p, i) => {
     const focus = foci && foci[i];
     const cell = cells && cells[i];
     if (!focus || !cell) return p;
-    previous.push({ id: p.id, view: p.view });
+    if (!previous.some((e) => e.id === p.id)) previous.push({ id: p.id, view: p.view });
+    changed++;
     return { ...p, view: focusToView(focus, p.width, p.height, cell) };
   });
-  if (!previous.length) return state;
+  if (!changed) return state;
   return { ...state, photos, smartCropUndo: previous };
 }
 
