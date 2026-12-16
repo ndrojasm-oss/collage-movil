@@ -530,6 +530,7 @@ test('slotSummary cuenta huecos del estilo, del carrusel y de un mapa', () => {
   assert.deepEqual(slotSummary(s, ALL_STYLES), { capacity: 4, count: 3, full: false, isMap: false });
   s = addPhotos(s, photosN(1).map((p) => ({ ...p, id: 'x' })));
   assert.equal(slotSummary(s, ALL_STYLES).full, true);
+  assert.equal(slotSummary(addPhotos(s, [ph('y')]), ALL_STYLES).full, false, 'con sobrantes no es completo');
   // carrusel: los huecos de la tira entera
   let c = setMode(createState(BUILTIN_STYLES), 'carrusel', BUILTIN_STYLES, CAROUSEL_STYLES);
   const cs = ALL_STYLES.find((x) => x.id === c.styleId);
@@ -560,6 +561,8 @@ test('slotSummary cuenta la foto de fondo elegible como un hueco más y coincide
 test('slotLabel da los textos exactos', () => {
   assert.equal(slotLabel({ capacity: 6, count: 4, full: false, isMap: false }), 'Este estilo tiene 6 huecos · 4 de 6');
   assert.equal(slotLabel({ capacity: 6, count: 0, full: false, isMap: false }), 'Este estilo tiene 6 huecos · 0 de 6');
+  assert.equal(slotLabel({ capacity: 4, count: 6, full: false, isMap: false }), 'Este estilo tiene 4 huecos · has elegido 6 (2 quedan fuera)');
+  assert.equal(slotLabel({ capacity: 4, count: 5, full: false, isMap: false }), 'Este estilo tiene 4 huecos · has elegido 5 (1 queda fuera)');
   assert.equal(slotLabel({ capacity: 100, count: 37, full: false, isMap: true }), 'Hasta 100 fotos · 37');
 });
 

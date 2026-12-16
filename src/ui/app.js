@@ -1,4 +1,4 @@
-// Cableado del DOM: cuatro pasos (Fotos, Estilo, Ajustes, Exportar).
+// Cableado del DOM: cuatro pasos (Estilo, Fotos, Ajustes, Exportar).
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
@@ -557,7 +557,7 @@ function thumbCanvas(photo) {
 }
 function slotCounter() {
   const sum = slotSummary(state, allStyles());
-  return el('p', { class: `slots${sum.full ? ' full' : ''}`, role: 'status', 'aria-live': 'polite' }, slotLabel(sum));
+  return el('p', { class: `slots${sum.full ? ' full' : sum.count > sum.capacity ? ' over' : ''}`, role: 'status', 'aria-live': 'polite' }, slotLabel(sum));
 }
 function stepFotos() {
   const n = state.photos.length;
@@ -715,6 +715,7 @@ function stepEstilo() {
   // Con fotos ya elegidas y un estilo con menos huecos: se avisa antes de seguir (no se pierde ninguna foto).
   const over = overflowMessage(overflowPreview(state, allStyles()));
   if (over) stage.append(el('p', { class: 'warn', role: 'status', id: 'overflow-preview' }, over));
+  stage.append(el('p', { class: 'note next-hint' }, 'Después eliges tus fotos.'));
 }
 
 /* ---------- Paso 3: Ajustes ---------- */

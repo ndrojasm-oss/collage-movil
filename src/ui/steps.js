@@ -284,12 +284,17 @@ export function slotSummary(state, styles = ALL_STYLES) {
   const isMap = isShapeStyle(style);
   const capacity = style ? styleCapacity(style) + (style.backdrop && style.backdrop.source === 'chosen' ? 1 : 0) : 0;
   const count = state.photos.length;
-  return { capacity, count, full: capacity > 0 && count >= capacity, isMap };
+  return { capacity, count, full: capacity > 0 && count === capacity, isMap };
 }
 export function slotLabel(summary) {
   const { capacity, count, isMap } = summary;
   if (isMap) return `Hasta ${capacity} fotos · ${count}`;
-  return `Este estilo tiene ${capacity} ${capacity === 1 ? 'hueco' : 'huecos'} · ${count} de ${capacity}`;
+  const head = `Este estilo tiene ${capacity} ${capacity === 1 ? 'hueco' : 'huecos'}`;
+  if (count > capacity) {
+    const out = count - capacity;
+    return `${head} · has elegido ${count} (${out} ${out === 1 ? 'queda' : 'quedan'} fuera)`;
+  }
+  return `${head} · ${count} de ${capacity}`;
 }
 // Cuántas fotos quedarían fuera con el estilo actual (aviso del paso Estilo cuando ya hay fotos).
 export function overflowPreview(state, styles = ALL_STYLES) {

@@ -153,9 +153,9 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
 export function hasWorkToSave(state) {
   return !!state && Array.isArray(state.photos) && state.photos.length > 0;
 }
-/** Guardado automático (al ocultarse la página): solo con fotos y desde el paso 2 (Fotos). */
+/** Guardado automático (al ocultarse la página): con fotos, desde cualquier paso. */
 export function shouldAutosave(state) {
-  return hasWorkToSave(state) && Number(state.step) >= 2;
+  return hasWorkToSave(state);
 }
 /**
  * Guarda en segundo plano con `save(state)` (que usa la cola de guardado y reutiliza el id del proyecto).

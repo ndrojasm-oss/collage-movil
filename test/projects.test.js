@@ -393,12 +393,11 @@ test('restoreState reconoce un estilo de pack instalado y, si falta, vuelve al p
 
 import { shouldAutosave, createAutosaver } from '../src/core/projects.js';
 
-test('shouldAutosave: solo con fotos y desde el paso 2 (Fotos)', () => {
+test('shouldAutosave: con fotos, desde cualquier paso', () => {
   const s = createState(BUILTIN_STYLES);
   const withPhoto = { ...s, photos: [{ id: 'a', width: 1, height: 1 }] };
   assert.equal(shouldAutosave(s), false);
-  assert.equal(shouldAutosave({ ...withPhoto, step: 1 }), false);
-  for (const step of [2, 3, 4]) assert.equal(shouldAutosave({ ...withPhoto, step }), true);
+  for (const step of [1, 2, 3, 4]) assert.equal(shouldAutosave({ ...withPhoto, step }), true);
   assert.equal(shouldAutosave({ ...s, step: 3 }), false, 'sin fotos no hay nada que guardar');
   assert.equal(shouldAutosave(null), false);
 });
@@ -421,7 +420,7 @@ test('el guardado al ocultar la página no crea proyectos duplicados y no repite
   await auto.run(s2);
   assert.deepEqual(created, ['proj-1'], 'reutiliza el proyecto');
   assert.equal(await auto.run(s2), false, 'mismo estado: no se guarda otra vez');
-  assert.equal(await auto.run({ ...s1, step: 1 }), false, 'en el paso 1 no se guarda');
+  assert.equal(await auto.run({ ...s1, gap: 7, step: 1 }), true, 'también se guarda desde el paso 1 (Estilo)');
 });
 
 test('si el guardado automático falla, no lanza y se puede reintentar', async () => {
