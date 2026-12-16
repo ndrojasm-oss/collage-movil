@@ -52,7 +52,7 @@ export function drawDecor(ctx, d, W, H, text) {
     const family = d.font === 'sans' ? FONT_BODY : FONT_TITLE;
     const weight = d.slot === 'title' && d.font !== 'sans' ? '600 ' : '';
     const x = d.x * W;
-    // El pie nunca se sale del lienzo: si es más ancho que el espacio, se encoge.
+    // Ningún texto se sale del lienzo: si es más ancho que el espacio, se encoge.
     const room = (align === 'left' ? W - x : align === 'right' ? x : Math.min(x, W - x) * 2) - W * 0.02;
     let px = Math.round(size * W);
     ctx.save();
@@ -60,7 +60,7 @@ export function drawDecor(ctx, d, W, H, text) {
     ctx.textBaseline = 'top';
     ctx.textAlign = align;
     ctx.font = `${weight}${px}px ${family}`;
-    if (d.slot === 'caption' && typeof ctx.measureText === 'function' && room > 0) {
+    if (typeof ctx.measureText === 'function' && room > 0) {
       const w = ctx.measureText(str).width;
       if (Number.isFinite(w) && w > room) {
         px = Math.max(6, Math.floor((px * room) / w));

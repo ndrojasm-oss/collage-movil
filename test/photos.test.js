@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPhoto, downscaleSize } from '../src/core/photos.js';
+import { loadPhoto, downscaleSize, PHOTO_LOAD_SIDE } from '../src/core/photos.js';
 
 const original = globalThis.createImageBitmap;
 afterEach(() => { globalThis.createImageBitmap = original; });
@@ -50,9 +50,18 @@ test('loadPhoto pide createImageBitmap con imageOrientation: "from-image"', asyn
   assert.equal(calls.length, 1);
 });
 
-test('loadPhoto reduce una foto de 12000x9000 a lado mayor 4096 y cierra el bitmap completo', async () => {
+test('por defecto las fotos se cargan con lado mayor 2560 (PHOTO_LOAD_SIDE) para no agotar la memoria del móvil', async () => {
+  assert.equal(PHOTO_LOAD_SIDE, 2560);
+  const { calls } = fake(4000, 3000);
+  const p = await loadPhoto({ name: 'g.jpg' });
+  assert.equal(calls[1].opts.resizeWidth, 2560);
+  assert.equal(calls[1].opts.resizeHeight, 1920);
+  assert.equal(p.width, 2560);
+});
+
+test('loadPhoto reduce una foto de 12000x9000 a lado mayor 4096 si se pide, y cierra el bitmap completo', async () => {
   const { calls, bitmaps } = fake(12000, 9000);
-  const p = await loadPhoto({ name: 'grande.jpg' });
+  const p = await loadPhoto({ name: 'grande.jpg' }, 4096);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].opts, {
     imageOrientation: 'from-image', resizeWidth: 4096, resizeHeight: 3072, resizeQuality: 'high',
@@ -63,10 +72,10 @@ test('loadPhoto reduce una foto de 12000x9000 a lado mayor 4096 y cierra el bitm
 });
 
 test('loadPhoto usa el tamaño con orientación aplicada (vertical)', async () => {
-  const { calls } = fake(3000, 4000);
+  const { calls } = fake(1800, 2400);
   const p = await loadPhoto({ name: 'v.jpg' });
   assert.equal(calls.length, 1);
-  assert.equal(p.width, 3000); assert.equal(p.height, 4000);
+  assert.equal(p.width, 1800); assert.equal(p.height, 2400);
 });
 
 test('loadPhoto rechaza con mensaje en español si no se puede decodificar', async () => {

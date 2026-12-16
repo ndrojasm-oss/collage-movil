@@ -294,3 +294,14 @@ test('una segunda pulsacion conserva las vistas originales para deshacer', async
   assert.deepEqual(u.photos[0].view, orig);
   assert.equal(u.photos[1].view, undefined);
 });
+
+test('captionText con la lista completa de estilos (packs incluidos) excluye las fotos que no caben en un estilo de pack', async () => {
+  const { ALL_STYLES } = await import('../src/ui/steps.js');
+  const pack = { id: 'pack-dos', name: 'Dos', version: 1, formats: ['4:5'], background: '#222222', cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] };
+  let s = createState(BUILTIN_STYLES);
+  s = { ...s, styleId: 'pack-dos', format: '4:5' };
+  const d = (day) => new Date(2026, 7, day, 12);
+  s = addPhotos(s, [1, 2, 3].map((i) => ({ id: `q${i}`, width: 1, height: 1, date: d(i === 3 ? 28 : 10 + i) })));
+  s = setCaption(s, { enabled: true });
+  assert.equal(captionText(s, [...ALL_STYLES, pack]), 'del 11 al 12 de agosto de 2026');
+});

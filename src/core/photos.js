@@ -1,5 +1,9 @@
 // Carga de fotos: orientación EXIF aplicada y reducción antes de pintar.
 
+// Lado mayor al abrir una foto: suficiente para exportar a 2160 px (las celdas son más pequeñas que el lienzo)
+// y mucho más ligero en memoria que 4096 con muchas fotos.
+export const PHOTO_LOAD_SIDE = 2560;
+
 /** Tamaño reducido para que el lado mayor no pase de maxSide; nunca amplía. */
 export function downscaleSize(w, h, maxSide) {
   const longSide = Math.max(w, h);
@@ -13,7 +17,7 @@ export function downscaleSize(w, h, maxSide) {
  * la decodifica de nuevo ya reducida y descarta el bitmap completo.
  * Devuelve { bitmap, width, height } (el encuadre `view` lo añade la interfaz).
  */
-export async function loadPhoto(file, maxSide = 4096) {
+export async function loadPhoto(file, maxSide = PHOTO_LOAD_SIDE) {
   const fail = () => new Error(`No se pudo abrir la foto: ${file && file.name ? file.name : 'sin nombre'}`);
   let full;
   try {

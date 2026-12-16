@@ -17,6 +17,8 @@ function fakeCtx({ roundRect = true } = {}) {
     moveTo(...a) { calls.push(['moveTo', ...a]); }, lineTo(...a) { calls.push(['lineTo', ...a]); },
     closePath() { calls.push(['closePath']); }, fill() { calls.push(['fill']); },
     translate(...a) { calls.push(['translate', ...a]); }, rotate(...a) { calls.push(['rotate', ...a]); },
+    // Ancho simulado: 0.5 * tamaño en px por carácter, leído de la fuente actual.
+    measureText(str) { const m = /(\d+(?:\.\d+)?)px/.exec(this.font || ''); return { width: String(str).length * 0.5 * (m ? Number(m[1]) : 10) }; },
     setLineDash() {}, stroke() { calls.push(['stroke']); },
   };
   if (roundRect) target.roundRect = (...a) => calls.push(['roundRect', ...a]);
@@ -314,4 +316,50 @@ test('un pack con ranura caption malformada no rompe y se ignora', () => {
   const st = { ...plain, decor: [{ type: 'text', slot: 'caption' }, { type: 'text', slot: 'caption', x: 'a', y: 2, align: 9, size: -1, font: {} }] };
   const ctx = capCtx();
   assert.doesNotThrow(() => renderCollage(ctx, st, [], { ...base, caption: CAP }));
+});
+
+/* ---------- Texto largo: cada ranura se encoge hasta caber ---------- */
+function textRuns(ctx) {
+  return ctx.calls.filter((c) => c[0] === 'fillText').map((c) => {
+    const px = Number(/(\d+(?:\.\d+)?)px/.exec(c[4])[1]);
+    return { str: c[1], x: c[2], px, width: c[1].length * 0.5 * px };
+  });
+}
+const fitsFrom = (r, align, W) => {
+  const left = align === 'left' ? r.x : align === 'right' ? r.x - r.width : r.x - r.width / 2;
+  return left >= 0 && left + r.width <= W;
+};
+
+test('un título largo cabe en el lienzo en Portada de revista y Postal (se encoge, no se corta)', () => {
+  const text = { title: 'Verano en Cartagena', subtitle: 'Un fin de semana largo con toda la familia reunida', caption: '' };
+  for (const id of ['portada', 'postal']) {
+    const st = S(id);
+    assert.ok(st, id);
+    const ctx = fakeCtx(); renderCollage(ctx, st, [photo()], { ...base, text });
+    const runs = textRuns(ctx);
+    const slots = (st.decor || []).filter((d) => d.type === 'text');
+    for (const d of slots) {
+      const r = runs.find((x) => x.str === text[d.slot]);
+      if (!r) continue;
+      assert.ok(fitsFrom(r, d.align || 'left', 1080), `${id}/${d.slot}: ${JSON.stringify(r)}`);
+    }
+    assert.ok(runs.some((r) => r.str === text.title), id);
+  }
+});
+
+test('el título se encoge respetando la alineación (izquierda, centro y derecha)', () => {
+  const long = 'x'.repeat(60);
+  for (const align of ['left', 'center', 'right']) {
+    const st = { ...plain, decor: [{ type: 'text', slot: 'title', x: align === 'center' ? 0.5 : align === 'right' ? 0.95 : 0.05, y: 0.1, size: 0.1, align }] };
+    const ctx = fakeCtx(); renderCollage(ctx, st, [photo()], { ...base, text: { title: long, subtitle: '', caption: '' } });
+    const [r] = textRuns(ctx);
+    assert.ok(fitsFrom(r, align, 1080), align);
+    assert.ok(r.px >= 6 && r.px < 108, align);
+  }
+});
+
+test('un texto que ya cabe conserva su tamaño', () => {
+  const st = { ...plain, decor: [{ type: 'text', slot: 'subtitle', x: 0.05, y: 0.1, size: 0.03, align: 'left' }] };
+  const ctx = fakeCtx(); renderCollage(ctx, st, [photo()], { ...base, text: { title: '', subtitle: 'Hola', caption: '' } });
+  assert.equal(textRuns(ctx)[0].px, Math.round(0.03 * 1080));
 });
