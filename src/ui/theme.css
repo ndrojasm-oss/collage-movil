@@ -300,3 +300,6 @@ input[type="range"]:disabled { opacity: 0.35; }
 .photo-panel { margin-top: 14px; padding: 12px 14px 14px; border: 1px solid var(--linea); border-left: 3px solid var(--acento); border-radius: var(--r-l); background: var(--grafito-2); }
 .photo-panel[hidden] { display: none; }
 .photo-panel .note { margin-top: 10px; }
+
+/* Tamaño del collage: etiquetas en los extremos del control */
+.range-ends { display: flex; justify-content: space-between; color: var(--hueso-3); font-size: 12px; margin-top: 2px; }

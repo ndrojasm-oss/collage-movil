@@ -28,6 +28,11 @@
 // opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas?, selected? }
 // opts.selected: índice de la celda de la foto seleccionada; con preview se marca con un borde de acento (marcador, nunca se exporta).
 // Cada foto puede llevar photo.view.rotate (grados): se gira sobre el centro de su celda, dentro del recorte de la celda.
+// opts.collageScale (0..1, por defecto 0): tamaño del collage. 0 = como siempre; 1 = "Sin margen": celdas, piezas del mapa,
+// decoración (textos, líneas, marcos) y los marcadores de vista previa se escalan desde el centro del lienzo hasta que el
+// contenido toca el borde (core/zoomfit.js). El color de fondo, la foto de fondo y los sellos NO se escalan; las perforaciones
+// de la tira de película tampoco (van en el borde) y limitan hasta dónde crece el resto. collageScaleFor da esa escala para
+// que gestos y arrastre usen la misma transformación que el dibujo.
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
 // dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
@@ -55,7 +60,8 @@ import { COUNTRIES } from '../data/countries.js';
 import { fitCover, coverPlacement, normalizeRotate } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
 import { overlayRect } from '../core/overlays.js';
-import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
+import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot, decorBox, frameRect, perforationBand } from './decor.js';
+import { contentBounds, maxScale, collageFactor, rotatedBounds, EDGE } from '../core/zoomfit.js';
 
 // Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
 // Excepciones: el marco sólido (negro de "Marco sobre su fondo") es parte de la composición y no cambia; y un texto
@@ -306,6 +312,50 @@ function drawPhoto(ctx, photo, cell) {
   ctx.restore();
 }
 
+// Decoración del estilo tal como se dibuja en este lienzo (con pie por defecto y paleta) y el texto de sus ranuras.
+function sceneDecor(base, opts) {
+  const { width: W, height: H } = opts;
+  const style = styleAt(base, W, H); // disposición propia del formato (layouts), si la tiene
+  const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
+  const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
+  const list = decorList(style);
+  if (caption && !hasCaptionSlot(list)) list.push(defaultCaptionSlot(opts.background || style.background));
+  return { style, text, decor: recolor(list, opts.palette) };
+}
+
+// Escala del collage (>= 1) para este estilo y lienzo: 1 + collageScale * (maxScale - 1). Mide los textos con ctx, igual
+// que al dibujarlos. Con collageScale 0 (o ausente) devuelve 1 sin medir nada.
+export function collageScaleFor(ctx, base, photos, opts) {
+  opts = opts || {};
+  const t = opts.collageScale;
+  const { width: W, height: H } = opts;
+  if (!(isNum(t) && t > 0) || !(W > 0) || !(H > 0)) return 1;
+  const { style, text, decor } = sceneDecor(base, opts);
+  const extra = [];
+  const gap = isNum(opts.gap) ? opts.gap : 0;
+  if (!isShapeStyle(style)) {
+    const frames = decor.filter((d) => d.type === 'frame');
+    if (frames.length) {
+      computeCells(style, W, H, { gap }).forEach((c, i) => {
+        const rot = style.cells[i] && isNum(style.cells[i].rotate) ? style.cells[i].rotate : 0;
+        for (const d of frames) {
+          const r = frameRect(d, c);
+          if (r) extra.push(rotatedBounds(r, rot, c.x + c.w / 2, c.y + c.h / 2));
+        }
+      });
+    }
+  }
+  let band = 0;
+  for (const d of decor) {
+    if (d.type === 'text') { const b = decorBox(ctx, d, W, H, text, opts.fonts); if (b) extra.push(b); }
+    else if (d.type === 'rule' && isNum(d.x) && isNum(d.y) && isNum(d.w) && d.w > 0) extra.push({ x: d.x * W, y: d.y * H, w: d.w * W, h: Math.max(2, W * 0.002) });
+    else if (d.type === 'perforations') band = Math.max(band, perforationBand(d));
+  }
+  const bounds = contentBounds(style, W, H, { gap, extra });
+  const edge = Math.max(EDGE, band ? (band * W) / Math.min(W, H) + 0.006 : 0);
+  return collageFactor(t, maxScale(bounds, W, H, edge));
+}
+
 // part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
 function drawLayer(ctx, base, photos, opts, part) {
@@ -314,11 +364,7 @@ function drawLayer(ctx, base, photos, opts, part) {
   const k = W / (isNum(opts.refWidth) && opts.refWidth > 0 ? opts.refWidth : REF_WIDTH);
   const bg = opts.background || style.background || '#1F1F1F';
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
-  const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
-  const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
-  const list = decorList(style);
-  if (caption && !hasCaptionSlot(list)) list.push(defaultCaptionSlot(opts.background || style.background));
-  const decor = recolor(list, opts.palette);
+  const { text, decor } = sceneDecor(base, opts);
   const frames = decor.filter((d) => d.type === 'frame');
   const content = part !== 'markers';
   const markers = part !== 'content' && !!opts.preview;
@@ -331,6 +377,10 @@ function drawLayer(ctx, base, photos, opts, part) {
     const back = opts.backdropPhoto !== undefined ? opts.backdropPhoto : (Array.isArray(photos) ? photos[0] : null);
     if (bd && back && back.bitmap) drawBackdrop(ctx, back, W, H, (isNum(bd.blur) ? bd.blur : 0) * k, opts);
   }
+  // Tamaño del collage: desde aquí todo (celdas, mapa, decoración y marcadores) va escalado desde el centro del lienzo.
+  const sc = collageScaleFor(ctx, base, photos, opts);
+  const cx0 = W / 2, cy0 = H / 2;
+  if (sc !== 1) { ctx.save(); ctx.translate(cx0, cy0); ctx.scale(sc, sc); ctx.translate(-cx0, -cy0); }
 
   const shaped = isShapeStyle(style);
   const featured = shaped ? featuredSet(opts.featured) : null;
@@ -395,7 +445,15 @@ function drawLayer(ctx, base, photos, opts, part) {
       ctx.restore();
     }
   }
-  if (content) decor.forEach((d) => drawDecor(ctx, d, W, H, text, opts.fonts));
+  if (content) {
+    decor.forEach((d) => {
+      if (sc !== 1 && d.type === 'perforations') { // van en el borde del lienzo: no se escalan
+        ctx.save(); ctx.translate(cx0, cy0); ctx.scale(1 / sc, 1 / sc); ctx.translate(-cx0, -cy0);
+        drawDecor(ctx, d, W, H, text, opts.fonts);
+        ctx.restore();
+      } else drawDecor(ctx, d, W, H, text, opts.fonts);
+    });
+  }
   if (shaped && markers && featured.size) {
     ctx.save();
     ctx.lineWidth = Math.max(3, W / 120);
@@ -429,6 +487,7 @@ function drawLayer(ctx, base, photos, opts, part) {
     ctx.stroke();
     ctx.restore();
   }
+  if (sc !== 1) ctx.restore();
   ctx.restore();
 }
 

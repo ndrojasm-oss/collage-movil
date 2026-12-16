@@ -13,7 +13,8 @@ import {
   MAX_OVERLAYS, MSG_MAX_OVERLAYS, OVERLAY_MAX_SIDE, loadOverlay, newOverlay, addOverlay, moveOverlay, scaleOverlay,
   setOverlayOpacity, removeOverlay, hitOverlay,
 } from '../core/overlays.js';
-import { renderCollage, releaseBackdrop, clearBackdropCache } from './render.js';
+import { renderCollage, releaseBackdrop, clearBackdropCache, collageScaleFor } from './render.js';
+import { scaledCells, toContentPoint } from '../core/zoomfit.js';
 import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily, fontLoadSpec } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
@@ -38,7 +39,7 @@ import {
   ALL_STYLES, COLLAGE_STYLES, CAROUSEL_LIST, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
-  selectPhoto, setPhotoRotation, straightenPhoto, resetPhotoView,
+  selectPhoto, setPhotoRotation, straightenPhoto, resetPhotoView, setCollageScale,
   toggleFeatured, shufflePhotos, slotSummary, slotLabel, overflowPreview, overflowMessage, smartCropProgress, PHOTOS_HINT, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
@@ -126,7 +127,7 @@ function drawOpts(canvas) {
   const k = canvas.width / refWidth();
   return {
     width: canvas.width, height: canvas.height,
-    gap: state.gap * k, radius: state.radius * k, refWidth: refWidth(),
+    gap: state.gap * k, radius: state.radius * k, refWidth: refWidth(), collageScale: state.collageScale,
     background: effectiveBackground(state) || undefined,
     palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text, fonts: state.fonts,
@@ -171,7 +172,8 @@ function paint(canvas, style, photos, extra = {}) {
     if (style.backdrop && !backdrop) backdrop = placeholders[1];
   }
   const featured = isShapeStyle(style) ? featuredIdx(cells) : undefined;
-  renderCollage(ctx, style, cells, { ...drawOpts(canvas), backdropPhoto: backdrop, featured, ...rest });
+  // Las miniaturas (estilos y filtros) enseñan el estilo tal cual, sin el Tamaño del collage.
+  renderCollage(ctx, style, cells, { ...drawOpts(canvas), ...(pad ? { collageScale: 0 } : {}), backdropPhoto: backdrop, featured, ...rest });
 }
 // Celdas en píxeles del estilo actual en un lienzo W x H (en los mapas, las piezas para las fotos de ahora).
 // Gestos, arrastre, encuadre por foto y corte inteligente usan esta misma lista.
@@ -183,6 +185,11 @@ function currentCells(W, H) {
 }
 // Índice en state.photos de la foto de cada celda del estilo actual (la foto de fondo elegida no ocupa celda).
 const cellPhotoIdx = () => splitBackdrop(styleById(state.styleId), state.photos, state.backdropPhotoId).indices;
+// Escala con la que se dibuja ahora el collage de este lienzo (la misma cuenta que renderCollage; 1 con Tamaño en 0).
+function sceneScale(canvas) {
+  if (!(state.collageScale > 0)) return 1;
+  return collageScaleFor(canvas.getContext('2d'), styleById(state.styleId), state.photos, drawOpts(canvas));
+}
 // Celda de la foto seleccionada (panel Giro), o -1 si no hay o ya no está en una celda.
 function selectedCell() {
   const id = state.selectedPhotoId;
@@ -239,15 +246,18 @@ function drawSeams(canvas, { numbers = true } = {}) {
 let dragOverlay = null; // { from, to, x, y } en píxeles de lienzo mientras se arrastra para intercambiar
 let gestureTimer = 0;
 
+// Celdas tal como se ven en la vista previa (con el Tamaño aplicado): para saber qué foto está bajo el dedo y para el
+// arrastre. Los gestos que mueven o giran la foto dentro de su hueco usan contentCells y toContentPoint (sin escalar).
 function previewCells(canvas) {
-  return currentCells(canvas.width, canvas.height);
+  return scaledCells(currentCells(canvas.width, canvas.height), canvas.width, canvas.height, sceneScale(canvas));
 }
+const contentCells = (canvas) => currentCells(canvas.width, canvas.height);
 function drawDragOverlay(canvas) {
   const ctx = canvas.getContext('2d');
   const cells = previewCells(canvas);
   const { from, to, x, y } = dragOverlay;
   const lw = Math.max(2, canvas.width / 140);
-  const r = Math.max(0, state.radius * (canvas.width / refWidth()));
+  const r = Math.max(0, state.radius * (canvas.width / refWidth()) * sceneScale(canvas));
   const path = (c) => { ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(r, c.w / 2, c.h / 2)); };
   ctx.save();
   if (cells[from]) { path(cells[from]); ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fill(); }
@@ -388,14 +398,18 @@ function attachGestures(canvas) {
       dragOverlay = { from: g.cell, to: hitCell(cells, p.x, p.y), x: p.x, y: p.y };
       schedulePreview();
     } else if (g.mode === 'pan' && photo && cells[g.cell]) {
-      const d = panDeltaForDrag(photo.width, photo.height, cells[g.cell], photo.view, p.x - g.last.x, p.y - g.last.y);
+      // El dedo se mueve en el lienzo; la foto, en su hueco sin escalar: los desplazamientos se dividen por la escala.
+      const sc = sceneScale(canvas);
+      const d = panDeltaForDrag(photo.width, photo.height, contentCells(canvas)[g.cell], photo.view, (p.x - g.last.x) / sc, (p.y - g.last.y) / sc);
       g.last = p;
       setView(applyPinch(photo.view, 1, d));
     } else if (g.mode === 'pinch' && photo && cells[g.cell]) {
       const [a, b] = two();
-      const m = mid(a, b), dd = dist(a, b), cell = cells[g.cell];
+      const m = mid(a, b), dd = dist(a, b);
+      const sc = sceneScale(canvas), cell = contentCells(canvas)[g.cell];
+      const mc = toContentPoint(m, canvas.width, canvas.height, sc);
       const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
-      const anchor = { x: (m.x - cell.x) / cell.w, y: (m.y - cell.y) / cell.h };
+      const anchor = { x: (mc.x - cell.x) / cell.w, y: (mc.y - cell.y) / cell.h };
       // Pasada la zona muerta, el giro se cuenta desde el inicio del gesto: la foto sigue a los dedos sin desfase.
       if (!g.lastPair && g.startPair && Math.abs(angleDelta(g.startPair[0], g.startPair[1], a, b)) >= ROTATE_DEADZONE_DEG) {
         g.rotated = true; g.lastPair = g.startPair;
@@ -403,7 +417,7 @@ function attachGestures(canvas) {
       const turn = g.lastPair ? angleDelta(g.lastPair[0], g.lastPair[1], a, b) : 0;
       if (g.lastPair) g.lastPair = [a, b];
       const zoomed = pinchRotate(photo.width, photo.height, cell, photo.view, ratio, turn, anchor);
-      const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, m.x - g.lastMid.x, m.y - g.lastMid.y);
+      const d = panDeltaForDrag(photo.width, photo.height, cell, zoomed, (m.x - g.lastMid.x) / sc, (m.y - g.lastMid.y) / sc);
       g.lastDist = dd; g.lastMid = m;
       setView(applyPinch(zoomed, 1, d));
       if (turn) syncPhotoPanel();
@@ -814,6 +828,20 @@ function slider(label, key, min, max, unit) {
   g.append(r);
   return g;
 }
+// Tamaño del collage: de "Con margen" (como siempre) a "Sin margen" (el contenido llega al borde del lienzo).
+function sizeGroup() {
+  const pct = () => Math.round(state.collageScale * 100);
+  const g = el('div', { class: 'group size-group' }, `<label for="s-size">Tamaño<output id="o-size">${pct()} %</output></label>`);
+  const r = el('input', { type: 'range', id: 's-size', min: 0, max: 100, step: 1, value: pct(), 'aria-label': 'Tamaño del collage' });
+  r.addEventListener('input', () => {
+    state = setCollageScale(state, Number(r.value) / 100);
+    $('#o-size').textContent = `${pct()} %`;
+    schedulePreview(false);
+  });
+  const ends = el('div', { class: 'range-ends', 'aria-hidden': 'true' }, '<span>Con margen</span><span>Sin margen</span>');
+  g.append(r, ends);
+  return g;
+}
 function swatches() {
   const auto = state.autoPalette;
   const g = el('div', { class: 'group' }, '<div class="lbl">Color de fondo</div>');
@@ -1003,6 +1031,7 @@ function filterRow() {
 }
 // Corte inteligente: botón opcional (nunca automático). Detecta el foco de cada foto en el
 // móvil y encuadra su celda sobre él; "Deshacer" devuelve las vistas anteriores.
+// Solo se usa la proporción de cada celda, que no cambia con el Tamaño: celdas sin escalar.
 function smartCropCells() {
   const { width, height } = formatSize(canvasFormat(), 1000);
   return currentCells(width, height);
@@ -1159,6 +1188,7 @@ function stepAjustes() {
   stage.append(smartCropGroup());
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));
+  stage.append(sizeGroup());
   stage.append(paletteGroup());
   stage.append(swatches());
   const bd = backdropPicker();
