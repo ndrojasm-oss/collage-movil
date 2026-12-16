@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build:countries": "node scripts/build-countries.mjs"
   },
   "devDependencies": {
     "@fontsource/allura": "^5.3.1",
@@ -17,6 +18,8 @@
     "@fontsource/permanent-marker": "^5.3.1",
     "@fontsource/playfair-display": "^5.3.1",
     "@fontsource/sacramento": "^5.3.1",
-    "@fontsource/satisfy": "^5.3.1"
+    "@fontsource/satisfy": "^5.3.1",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
   }
 }

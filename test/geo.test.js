@@ -14,7 +14,7 @@ test('Bogotá, Medellín y Cali están dentro de Colombia y Caracas fuera', () =
   assert.ok(inside('colombia', -74.07, 4.71), 'Bogotá');
   assert.ok(inside('colombia', -75.57, 6.25), 'Medellín');
   assert.ok(inside('colombia', -76.53, 3.45), 'Cali');
-  assert.ok(inside('colombia', -72.5, 12.0), 'Guajira');
+  assert.ok(inside('colombia', -72.27, 11.7), 'Uribia, La Guajira');
   assert.ok(!inside('colombia', -66.9, 10.5), 'Caracas');
   assert.ok(!inside('colombia', -79.5, 8.9), 'Panamá');
 });
