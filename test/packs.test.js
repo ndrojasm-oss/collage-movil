@@ -292,3 +292,15 @@ test('un pack con fade o backdrop fuera de rango se descarta', async () => {
   assert.deepEqual(res.added, ['bien']);
   assert.equal(res.skipped.length, 2);
 });
+
+test('sanitizeStyle conserva shape (solo país y caja) y un pack de país se instala', () => {
+  const s = {
+    id: 'pais-pack', name: 'País', version: 1, formats: ['9:16'], background: '#111111', cells: [],
+    shape: { country: 'espana', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.6, extra: 1 }, raro: true },
+  };
+  const out = sanitizeStyle(s);
+  assert.deepEqual(out.shape, { country: 'espana', box: { x: 0.1, y: 0.1, w: 0.8, h: 0.6 } });
+  assert.deepEqual(out.cells, []);
+  assert.equal(splitInstalled([s]).collage.length, 1);
+  assert.equal(splitInstalled([{ ...s, shape: { country: 'peru', box: s.shape.box } }]).collage.length, 0);
+});

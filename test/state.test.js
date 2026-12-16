@@ -402,3 +402,64 @@ test('exportFrame: por defecto none, setExportFrame ignora ids desconocidos', as
   assert.equal(setExportFrame(s, undefined), s);
   assert.equal(setExportFrame(s, 'none').exportFrame, 'none');
 });
+
+/* ---------- Mosaico de país: destacadas, mezclar y 100 fotos ---------- */
+import { toggleFeatured, shufflePhotos, MAX_FEATURED, MSG_MAX_FEATURED } from '../src/ui/steps.js';
+
+const PAIS = {
+  id: 'pais-prueba', name: 'País', version: 1, formats: ['9:16', '4:5', '1:1'], background: '#EFEBE4', cells: [],
+  shape: { country: 'colombia', box: { x: 0.08, y: 0.06, w: 0.84, h: 0.74 } },
+};
+const LIST = [...BUILTIN_STYLES, PAIS];
+const many = (n) => Array.from({ length: n }, (_, i) => ph(`m${i}`));
+
+test('toggleFeatured respeta el máximo de 10', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), many(12));
+  assert.ok(s.featured instanceof Set && s.featured.size === 0);
+  for (let i = 0; i < 10; i++) s = toggleFeatured(s, `m${i}`);
+  assert.equal(s.featured.size, MAX_FEATURED);
+  assert.equal(MAX_FEATURED, 10);
+  const full = s;
+  assert.equal(toggleFeatured(full, 'm11'), full, 'la 11.ª no entra');
+  assert.match(MSG_MAX_FEATURED, /10/);
+  s = toggleFeatured(s, 'm3');
+  assert.equal(s.featured.has('m3'), false);
+  assert.equal(full.featured.has('m3'), true, 'no muta el estado anterior');
+  assert.equal(toggleFeatured(s, 'nadie'), s, 'id que no es de ninguna foto');
+});
+
+test('quitar una foto destacada la quita de las destacadas', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), many(3));
+  s = toggleFeatured(s, 'm1');
+  assert.equal(removePhoto(s, 'm1').featured.has('m1'), false);
+});
+
+test('shufflePhotos con rng fijo da un orden fijo, conserva las fotos y las destacadas', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), many(8));
+  s = toggleFeatured(s, 'm2');
+  const rng = () => { let x = 7; return () => { x = (x * 16807) % 2147483647; return (x - 1) / 2147483646; }; };
+  const a = shufflePhotos(s, rng());
+  const b = shufflePhotos(s, rng());
+  assert.deepEqual(a.photos.map((p) => p.id), b.photos.map((p) => p.id));
+  assert.notDeepEqual(a.photos.map((p) => p.id), s.photos.map((p) => p.id));
+  assert.deepEqual(a.photos.map((p) => p.id).sort(), s.photos.map((p) => p.id).sort());
+  assert.equal(a.featured.has('m2'), true);
+  assert.deepEqual(s.photos.map((p) => p.id), many(8).map((p) => p.id), 'no muta el estado anterior');
+});
+
+test('en estilos de país se usan hasta 100 fotos y leftOutPhotos devuelve las que pasan de 100', () => {
+  let s = setStyle(addPhotos(createState(LIST), many(100)), 'pais-prueba', LIST);
+  assert.equal(s.styleId, 'pais-prueba');
+  assert.deepEqual(leftOutPhotos(s, LIST), []);
+  s = addPhotos(s, [ph('x1'), ph('x2')]);
+  assert.deepEqual(leftOutPhotos(s, LIST).map((p) => p.id), ['x1', 'x2']);
+  assert.deepEqual(leftOutIndices(s, LIST), [101, 102]);
+});
+
+test('captionText en estilos de país cuenta las fotos usadas (hasta 100)', () => {
+  const d = (y) => ({ ...ph(`d${y}`), date: new Date(Date.UTC(y, 5, 1)) });
+  let s = setStyle(addPhotos(createState(LIST), [d(2020), d(2021), d(2022)]), 'pais-prueba', LIST);
+  s = setCaption(s, { enabled: true });
+  assert.match(captionText(s, LIST), /2020/);
+  assert.match(captionText(s, LIST), /2022/);
+});

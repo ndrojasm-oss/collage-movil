@@ -172,3 +172,21 @@ test('validateStyle valida el radius por celda (0..200)', () => {
     assert.equal(validateStyle(s).ok, false, String(r));
   }
 });
+
+test('validateStyle acepta shape con cells vacías y rechaza país desconocido', () => {
+  const s = { ...base(), cells: [], shape: { country: 'colombia', box: { x: 0.1, y: 0.05, w: 0.8, h: 0.7 } } };
+  assert.deepEqual(validateStyle(s), { ok: true, errors: [] });
+  assert.equal(validateStyle({ ...s, shape: { ...s.shape, country: 'espana' } }).ok, true);
+  assert.equal(validateStyle({ ...s, shape: { ...s.shape, country: 'francia' } }).ok, false);
+  assert.equal(validateStyle({ ...s, shape: 'colombia' }).ok, false);
+  assert.equal(validateStyle({ ...s, shape: undefined }).ok, false, 'cells vacías sin shape');
+});
+
+test('validateStyle exige una caja de mapa finita dentro de 0..1', () => {
+  const mk = (box) => ({ ...base(), cells: [], shape: { country: 'espana', box } });
+  assert.equal(validateStyle(mk({ x: 0, y: 0, w: 1, h: 1 })).ok, true);
+  for (const box of [
+    { x: 0, y: 0, w: 0, h: 1 }, { x: 0.5, y: 0, w: 0.6, h: 1 }, { x: -0.1, y: 0, w: 0.5, h: 0.5 },
+    { x: 0, y: 0, w: NaN, h: 1 }, { x: 0, y: 0, w: Infinity, h: 1 }, { x: 0, y: 0.2, w: 1, h: 0.9 }, null, [],
+  ]) assert.equal(validateStyle(mk(box)).ok, false, JSON.stringify(box));
+});

@@ -611,3 +611,96 @@ test('sellos inválidos se ignoran sin error', () => {
   renderCollage(ctx, plain, [photo(), photo()], { ...base, overlays: [null, { id: 'x' }, stamp('ok', { bitmap: null }), 5] });
   assert.equal(ctx.calls.filter((c) => c[0] === 'drawImage').length, 2);
 });
+
+/* ---------- Mosaico de país ---------- */
+import { mosaicCells } from '../src/core/mosaic.js';
+
+const PAIS_CO = {
+  id: 'pais-co', name: 'País', version: 1, formats: ['9:16'], background: '#EFEBE4', cells: [],
+  shape: { country: 'colombia', box: { x: 0.08, y: 0.06, w: 0.84, h: 0.74 } },
+  decor: [{ type: 'text', slot: 'title', x: 0.5, y: 0.9, size: 0.07, color: '#2E3035', align: 'center' }],
+};
+const PAIS_ES = { ...PAIS_CO, id: 'pais-es', shape: { country: 'espana', box: { x: 0.06, y: 0.1, w: 0.88, h: 0.6 } } };
+const mapOpts = { width: 1080, height: 1920, gap: 8, radius: 6, filter: 'ninguno' };
+function mapCtx() {
+  const ctx = fakeCtx();
+  ctx.clip = (...a) => ctx.calls.push(['clip', ...a]);
+  ctx.stroke = (...a) => ctx.calls.push(['stroke', ctx.strokeStyle, ...a]);
+  ctx.strokeRect = (...a) => ctx.calls.push(['strokeRect', ...a, ctx.strokeStyle]);
+  return ctx;
+}
+const photos = (n) => Array.from({ length: n }, () => photo(400, 300));
+
+test('estilo de país: una foto por pieza, recortadas por la silueta (par-impar) dentro de su rect', () => {
+  for (const n of [1, 12, 100]) {
+    const ctx = mapCtx();
+    renderCollage(ctx, PAIS_CO, photos(n), mapOpts);
+    assert.equal(names(ctx).filter((x) => x === 'drawImage').length, n, `n = ${n}`);
+    const clips = ctx.calls.filter((c) => c[0] === 'clip');
+    assert.ok(clips.some((c) => c.includes('evenodd')), 'clip de la silueta con evenodd');
+    // la silueta se recorta antes de la primera foto
+    assert.ok(ctx.calls.findIndex((c) => c[0] === 'clip' && c.includes('evenodd')) < names(ctx).indexOf('drawImage'));
+  }
+});
+
+test('cada pieza cubre su rect de mosaico (cover dentro de la pieza con hueco)', () => {
+  const ctx = mapCtx();
+  renderCollage(ctx, PAIS_CO, photos(7), mapOpts);
+  const raw = mosaicCells('colombia', PAIS_CO.shape.box, 7, new Set(), 1080, 1920);
+  const imgs = ctx.calls.filter((c) => c[0] === 'drawImage');
+  imgs.forEach((c, i) => {
+    assert.ok(Math.abs(c[6] - (raw[i].x + 4)) < 1e-6 && Math.abs(c[8] - (raw[i].w - 8)) < 1e-6, `pieza ${i}`);
+  });
+});
+
+test('destacadas: pieza grande y borde terracota solo en la vista previa, nunca al exportar', () => {
+  const exp = mapCtx();
+  renderCollage(exp, PAIS_CO, photos(12), { ...mapOpts, featured: new Set([3]) });
+  const pre = mapCtx();
+  renderCollage(pre, PAIS_CO, photos(12), { ...mapOpts, featured: new Set([3]), preview: true });
+  const terra = (ctx) => ctx.calls.filter((c) => c[0] === 'stroke' && String(c[1]).toUpperCase() === '#C8643C').length;
+  assert.equal(terra(exp), 0);
+  assert.equal(terra(pre), 1);
+  const imgs = exp.calls.filter((c) => c[0] === 'drawImage');
+  assert.ok(imgs[3][8] > imgs[0][8] * 1.8, 'la destacada es más grande');
+});
+
+test('el borde de las destacadas va después del filtro (no se tiñe)', () => {
+  const ctx = mapCtx();
+  const layer = mapCtx();
+  layer.canvas = {};
+  renderCollage(ctx, PAIS_CO, photos(5), {
+    ...mapOpts, filter: { id: 'calido', intensity: 1 }, preview: true, featured: new Set([1]),
+    createCanvas: () => ({ width: 1, height: 1, getContext: () => layer }),
+  });
+  const filterAt = ctx.calls.findIndex((c) => c[0] === 'drawImage');
+  const strokeAt = ctx.calls.findIndex((c) => c[0] === 'stroke' && String(c[1]).toUpperCase() === '#C8643C');
+  assert.ok(filterAt >= 0 && strokeAt > filterAt);
+});
+
+test('sin fotos la vista previa muestra 12 piezas de muestra y la exportación ninguna', () => {
+  const pre = mapCtx();
+  renderCollage(pre, PAIS_CO, [], { ...mapOpts, preview: true });
+  assert.equal(names(pre).filter((n) => n === 'fill').length, 12);
+  const exp = mapCtx();
+  renderCollage(exp, PAIS_CO, [], mapOpts);
+  assert.equal(names(exp).filter((n) => n === 'fill').length, 0);
+  assert.equal(names(exp).filter((n) => n === 'drawImage').length, 0);
+});
+
+test('España dibuja el marco fino del recuadro de Canarias con el color de la decoración; Colombia no', () => {
+  const es = mapCtx();
+  renderCollage(es, PAIS_ES, photos(20), mapOpts);
+  const frames = es.calls.filter((c) => c[0] === 'strokeRect');
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0][5], '#2E3035');
+  const co = mapCtx();
+  renderCollage(co, PAIS_CO, photos(20), mapOpts);
+  assert.equal(co.calls.filter((c) => c[0] === 'strokeRect').length, 0);
+});
+
+test('más de 100 fotos: solo se dibujan 100', () => {
+  const ctx = mapCtx();
+  renderCollage(ctx, PAIS_ES, photos(130), mapOpts);
+  assert.equal(names(ctx).filter((x) => x === 'drawImage').length, 100);
+});

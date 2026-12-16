@@ -92,3 +92,15 @@ test('loadPhoto rechaza si falla la versión reducida', async () => {
   };
   await assert.rejects(loadPhoto({ name: 'x.jpg' }), /No se pudo abrir la foto: x\.jpg/);
 });
+
+test('photoLoadSide: 2560 normal; en mapas 1024 y, con más de 40 fotos cargadas, 640', async () => {
+  const { photoLoadSide, MAP_PHOTO_SIDE, MAP_PHOTO_SIDE_MANY, MAP_MANY_AFTER } = await import('../src/core/photos.js');
+  assert.equal(photoLoadSide(false, 0), PHOTO_LOAD_SIDE);
+  assert.equal(photoLoadSide(false, 90), PHOTO_LOAD_SIDE);
+  assert.equal(MAP_PHOTO_SIDE, 1024);
+  assert.equal(MAP_PHOTO_SIDE_MANY, 640);
+  assert.equal(MAP_MANY_AFTER, 40);
+  assert.equal(photoLoadSide(true, 0), 1024);
+  assert.equal(photoLoadSide(true, 40), 1024);
+  assert.equal(photoLoadSide(true, 41), 640);
+});

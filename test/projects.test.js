@@ -576,3 +576,20 @@ test('projects conserva exportFrame y un proyecto antiguo abre sin marco', () =>
   assert.equal(restoreState({ ...data, exportFrame: 'dorado' }, []).exportFrame, 'none');
   assert.equal(restoreState({ ...data, exportFrame: 7 }, []).exportFrame, 'none');
 });
+
+test('projects conserva featured; proyectos viejos abren sin destacadas y los ids que faltan se descartan', () => {
+  let s = createState(BUILTIN_STYLES);
+  s = { ...s, photos: [ph('a'), ph('b'), ph('c')], featured: new Set(['b', 'c']) };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.deepEqual(data.featured, ['b', 'c']);
+  const back = restoreState(data, [ph('a'), ph('b'), ph('c')]);
+  assert.ok(back.featured instanceof Set);
+  assert.deepEqual([...back.featured], ['b', 'c']);
+  assert.deepEqual([...restoreState(data, [ph('a'), ph('b')]).featured], ['b']);
+  const old = { ...data }; delete old.featured;
+  assert.deepEqual([...restoreState(old, [ph('a')]).featured], []);
+  assert.deepEqual([...restoreState({ ...data, featured: 'b' }, [ph('b')]).featured], []);
+  const many = Array.from({ length: 14 }, (_, i) => ph(`p${i}`));
+  assert.equal(restoreState({ featured: many.map((p) => p.id) }, many).featured.size, 10);
+  assert.deepEqual(serializeState(createState(BUILTIN_STYLES)).featured, []);
+});
