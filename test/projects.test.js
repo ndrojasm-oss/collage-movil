@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROJECT_VERSION, serializeState, restoreState, createProjectStore, storageErrorMessage,
-  ProjectStoreError, projectAfterDelete, hasWorkToSave, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, projectAfterDelete, hasWorkToSave, decodeProjectPhotos,
 } from '../src/core/projects.js';
 import { createState, setStyle, setFilter, setText, setCaption, setMode, setSlides } from '../src/ui/steps.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
@@ -269,10 +269,18 @@ test('decodeProjectPhotos salta las fotos que no se pueden abrir y cuenta los fa
   assert.equal(r.photos[0].name, 'a.jpg');
   assert.equal(r.photos[0].width, 10);
   assert.equal(r.failed, 1);
+  // en el camino parcial los bitmaps devueltos siguen abiertos: los cierra quien los recibe
+  const openCount = [];
+  const decode3 = async (blob) => { if (blob === 2) throw new Error('rota'); return { width: 1, height: 1, close() { openCount.push(blob); } }; };
+  const part = await decodeProjectPhotos(stored, new Map(), decode3);
+  assert.deepEqual(openCount, []);
+  part.photos.forEach((p) => p.bitmap.close());
+  assert.deepEqual(openCount, [1, 3]);
   // todas fallan: error en español y nada queda abierto
   const closed = [];
   const decode2 = async (blob) => { if (blob === 3) throw new Error('x'); return { width: 1, height: 1, close() { closed.push(blob); } }; };
   await assert.rejects(decodeProjectPhotos([{ id: 'z', blob: 3 }], new Map(), decode2), (e) => e instanceof ProjectStoreError && /fotos/.test(e.message));
+  assert.deepEqual(closed, []); // ninguna llegó a abrirse, no queda nada sin cerrar
   // sin fotos guardadas no es error
   assert.deepEqual(await decodeProjectPhotos([], new Map(), decode), { photos: [], failed: 0 });
 });
@@ -313,4 +321,58 @@ test('open bloqueado da un mensaje en español y permite reintentar', async () =
   await assert.rejects(store.list(), (e) => e instanceof ProjectStoreError && /pestañas/.test(e.message));
   await assert.rejects(store.list(), ProjectStoreError);
   assert.equal(n, 2);
+});
+
+const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+
+test('la cola de guardado serializa guardados y borrados y no resucita un proyecto borrado', async () => {
+  const q = createSaveQueue();
+  const log = [];
+  const gate = deferred();
+  // guardado en curso del proyecto 'a'
+  const s1 = q.save('a', async () => { log.push('guardar a: empieza'); await gate.promise; log.push('guardar a: termina'); });
+  // el borrado de 'a' espera a que termine el guardado en curso
+  const del = q.remove('a', async () => { log.push('borrar a'); });
+  // guardado encolado después del borrado, de una foto de 'a': se salta
+  const s2 = q.save('a', async () => { log.push('guardar a (resucitado)'); });
+  // otro proyecto y uno nuevo sin id siguen guardándose
+  const s3 = q.save('b', async () => { log.push('guardar b'); });
+  const s4 = q.save(null, async () => { log.push('guardar nuevo'); });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(log, ['guardar a: empieza']);
+  gate.resolve();
+  await Promise.all([s1, del, s2, s3, s4]);
+  assert.deepEqual(log, ['guardar a: empieza', 'guardar a: termina', 'borrar a', 'guardar b', 'guardar nuevo']);
+});
+
+test('la cola de guardado propaga el error de cada tarea sin bloquear la siguiente', async () => {
+  const q = createSaveQueue();
+  const bad = q.save('a', async () => { throw new Error('cuota'); });
+  const ok = q.save('a', async () => 'bien');
+  await assert.rejects(bad, /cuota/);
+  assert.equal(await ok, 'bien');
+  await assert.rejects(q.remove('x', async () => { throw new Error('fallo'); }), /fallo/);
+  assert.equal(await q.save('x', async () => 'tras fallo'), 'tras fallo'); // un borrado fallido no deja el id marcado
+});
+
+test('si open ya fue rechazado por onblocked y luego tiene éxito, esa conexión se cierra y no se guarda', async () => {
+  const inner = fakeIdb();
+  const late = { closed: 0, close() { this.closed++; }, objectStoreNames: { contains: () => true } };
+  let calls = 0;
+  const idb = {
+    open(name, version) {
+      calls++;
+      if (calls > 1) return inner.open(name, version);
+      const req = { result: late, onsuccess: null, onerror: null, onblocked: null, onupgradeneeded: null };
+      setTimeout(() => req.onblocked && req.onblocked({}), 0);
+      setTimeout(() => req.onsuccess && req.onsuccess({ target: req }), 10);
+      return req;
+    },
+  };
+  const store = createProjectStore(idb);
+  await assert.rejects(store.list(), (e) => e.code === 'bloqueado');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(late.closed, 1);
+  assert.deepEqual(await store.list(), []); // reabre con una conexión nueva, no con la tardía
+  assert.equal(calls, 2);
 });

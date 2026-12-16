@@ -4,7 +4,7 @@ import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, MAX_PHOTO_SIDE, THUMB_SIDE,
-  ProjectStoreError, hasWorkToSave, projectAfterDelete, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, hasWorkToSave, projectAfterDelete, decodeProjectPhotos,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
 import { renderCollage } from './render.js';
@@ -725,7 +725,7 @@ async function runExport(action, buttons, pressed, status) {
 const store = createProjectStore(typeof indexedDB !== 'undefined' ? indexedDB : null);
 let project = { id: null, name: '' }; // proyecto abierto (null = aún sin guardar)
 let blobCache = new Map();            // id de foto -> JPEG ya codificado (evita recodificar al guardar de nuevo)
-let saveChain = Promise.resolve();    // los guardados se hacen de uno en uno
+const saveQueue = createSaveQueue();  // guardados y borrados de uno en uno, en orden
 let inProjects = false;
 let thumbUrls = [];
 let toastTimer = 0;
@@ -773,7 +773,8 @@ function thumbBlob(snap) {
 
 // Guarda el proyecto abierto (o crea uno). Si falla, el estado en pantalla no se toca.
 function saveProject(snap) {
-  const work = async () => {
+  const owner = project.id; // el proyecto al que pertenece este guardado, fijado al encolarlo
+  return saveQueue.save(owner, async () => {
     const id = project.id || newProjectId();
     const photos = [];
     for (const p of snap.photos) photos.push({ id: p.id, blob: await photoBlob(p) });
@@ -781,10 +782,7 @@ function saveProject(snap) {
     const name = (snap.text.title || '').trim() || project.name || `Collage ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
     await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos });
     project = { id, name };
-  };
-  const p = saveChain.then(work, work);
-  saveChain = p.catch(() => {});
-  return p;
+  });
 }
 
 async function saveProjectFromButton(buttons, pressed, status) {
@@ -885,7 +883,7 @@ function projectItem(r) {
     yes.addEventListener('click', async () => {
       yes.disabled = true; no.disabled = true;
       try {
-        await store.remove(r.id);
+        await saveQueue.remove(r.id, () => store.remove(r.id));
         const after = projectAfterDelete(project, r.id);
         project = after.project;
         // Era el proyecto abierto: se borra también lo que hay en pantalla para que nada lo reviva.

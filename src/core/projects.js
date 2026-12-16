@@ -149,6 +149,32 @@ export async function decodeProjectPhotos(stored, metaById, decode) {
   return { photos, failed };
 }
 
+/**
+ * Cola única para guardar y borrar: todo se ejecuta de uno en uno y en orden, así un guardado
+ * en curso no puede volver a escribir un proyecto que se está borrando. `save(ownerId, work)` se
+ * salta (resuelve undefined) si, al encolarlo, el proyecto dueño ya estaba marcado como borrado.
+ */
+export function createSaveQueue() {
+  let chain = Promise.resolve();
+  const deleted = new Set();
+  const enqueue = (task) => {
+    const p = chain.then(task, task);
+    chain = p.catch(() => {});
+    return p;
+  };
+  return {
+    save(ownerId, work) {
+      // Se decide al encolar: un guardado anterior al borrado se completa antes (la cola es en orden).
+      if (ownerId != null && deleted.has(ownerId)) return enqueue(() => undefined);
+      return enqueue(work);
+    },
+    remove(id, doRemove) {
+      deleted.add(id); // desde ya, los guardados encolados de este proyecto se saltan
+      return enqueue(doRemove).catch((e) => { deleted.delete(id); throw e; });
+    },
+  };
+}
+
 /* ---------- Almacén ---------- */
 const DB_NAME = 'collage-proyectos';
 const DB_VERSION = 1;
@@ -164,6 +190,7 @@ export function isQuotaError(e) {
   return !!e && (e.name === 'QuotaExceededError' || e.code === 22 || e.code === 'cuota');
 }
 export function storageErrorMessage(e) {
+  // Los errores de la app son ProjectStoreError y traen su mensaje; cualquier otro Error desconocido recibe el genérico.
   if (e instanceof ProjectStoreError) return e.message;
   return isQuotaError(e) ? MSG_QUOTA : MSG_GENERIC;
 }
@@ -197,15 +224,17 @@ export function createProjectStore(idb) {
           if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
           if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'key' });
         };
+        let rejected = false;
         req.onsuccess = () => {
           const db = req.result;
+          if (rejected) { try { db.close(); } catch { /* ya cerrada */ } return; } // llegó tarde: no se guarda
           // Otra pestaña actualiza el esquema, o el navegador cierra la conexión: soltarla y reabrir luego.
           db.onversionchange = () => { try { db.close(); } catch { /* ya cerrada */ } reset(g); };
           db.onclose = () => reset(g);
           resolve(db);
         };
         req.onerror = () => reject(toStoreError(req.error));
-        req.onblocked = () => reject(new ProjectStoreError('Otras pestañas de la app impiden abrir los proyectos. Ciérralas y vuelve a intentarlo.', 'bloqueado'));
+        req.onblocked = () => { rejected = true; reject(new ProjectStoreError('Otras pestañas de la app impiden abrir los proyectos. Ciérralas y vuelve a intentarlo.', 'bloqueado')); };
       }).catch((e) => { reset(g); throw e; });
     }
     return opening;
