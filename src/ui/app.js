@@ -38,7 +38,7 @@ import {
   ALL_STYLES, COLLAGE_STYLES, CAROUSEL_LIST, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
-  toggleFeatured, shufflePhotos, smartCropProgress, PHOTOS_HINT, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
+  toggleFeatured, shufflePhotos, slotSummary, slotLabel, overflowPreview, overflowMessage, smartCropProgress, PHOTOS_HINT, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
@@ -68,7 +68,7 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = (name, cls = '') => `<svg viewBox="0 0 24 24" aria-hidden="true" class="${cls}">${ICONS[name]}</svg>`;
-const STEP_ICONS = ['photos', 'style', 'adjust', 'export'];
+const STEP_ICONS = ['style', 'photos', 'adjust', 'export'];
 
 const el = (tag, attrs = {}, html = '') => {
   const e = document.createElement(tag);
@@ -515,7 +515,7 @@ function renderChrome() {
     const li = el('li');
     const b = el('button', { type: 'button', 'data-step': i + 1 }, `${icon(STEP_ICONS[i])}<span>${name}</span>`);
     if (state.step === i + 1) b.setAttribute('aria-current', 'step');
-    if (i > 0 && state.photos.length === 0) b.disabled = true;
+    if (i > 1 && state.photos.length === 0) b.disabled = true;
     li.append(b);
     tabs.append(li);
   });
@@ -543,10 +543,10 @@ function renderStep() {
   syncPalette();
   clearTimeout(gestureTimer); gestureTimer = 0; dragOverlay = null;
   stage.innerHTML = '';
-  [stepFotos, stepEstilo, stepAjustes, stepExportar][state.step - 1]();
+  [stepEstilo, stepFotos, stepAjustes, stepExportar][state.step - 1]();
 }
 
-/* ---------- Paso 1: Fotos ---------- */
+/* ---------- Paso 2: Fotos ---------- */
 function thumbCanvas(photo) {
   const c = document.createElement('canvas');
   c.width = 200; c.height = 200;
@@ -555,8 +555,13 @@ function thumbCanvas(photo) {
   g.drawImage(photo.bitmap, (photo.width - s) / 2, (photo.height - s) / 2, s, s, 0, 0, 200, 200);
   return c;
 }
+function slotCounter() {
+  const sum = slotSummary(state, allStyles());
+  return el('p', { class: `slots${sum.full ? ' full' : ''}`, role: 'status', 'aria-live': 'polite' }, slotLabel(sum));
+}
 function stepFotos() {
   const n = state.photos.length;
+  stage.append(slotCounter());
   stage.append(el('p', { class: 'lead' }, 'Elige las fotos de tu collage. Se quedan en tu móvil: no se suben a ningún sitio.'));
   const label = el('label', { class: 'dropzone' }, `${icon('plus')}<strong>${n ? 'Añadir más fotos' : 'Elegir fotos'}</strong><small>${PHOTOS_HINT}</small>`);
   const input = el('input', { type: 'file', accept: 'image/*', multiple: '', class: 'visually-hidden', id: 'file-input' });
@@ -615,7 +620,7 @@ function stepFotos() {
   }
 }
 
-/* ---------- Paso 2: Estilo ---------- */
+/* ---------- Paso 1: Estilo ---------- */
 function segmented(label, options, isOn, onPick, cls = '') {
   const seg = el('div', { class: `seg ${cls}`.trim(), role: 'group', 'aria-label': label });
   options.forEach(([value, text]) => {
@@ -644,7 +649,7 @@ function whenCardFontsLoad(list) {
   const missing = want.filter((id) => { try { return !document.fonts.check(fontLoadSpec(id)); } catch { return false; } });
   if (!missing.length || cardFontsWait === missing.join()) return;
   cardFontsWait = missing.join();
-  ensureFonts(missing).then(() => { if (state.step === 2) { const top = stage.scrollTop; renderStep(); stage.scrollTop = top; } });
+  ensureFonts(missing).then(() => { if (state.step === 1) { const top = stage.scrollTop; renderStep(); stage.scrollTop = top; } });
 }
 function styleCards(list, format, cardW, cardH) {
   whenCardFontsLoad(list);
@@ -707,8 +712,9 @@ function stepEstilo() {
     if (list.length) stage.append(styleCards(list, canvasFormat(), maxW, 150));
     else stage.append(emptyNuevos(`No hay estilos nuevos de ${state.slides} láminas.`));
   }
-  const notice = leftOutNotice();
-  if (notice) stage.append(notice);
+  // Con fotos ya elegidas y un estilo con menos huecos: se avisa antes de seguir (no se pierde ninguna foto).
+  const over = overflowMessage(overflowPreview(state, allStyles()));
+  if (over) stage.append(el('p', { class: 'warn', role: 'status', id: 'overflow-preview' }, over));
 }
 
 /* ---------- Paso 3: Ajustes ---------- */
@@ -1428,7 +1434,7 @@ async function openProject(id, actions) {
     styleTab = isInstalledId(next.styleId) ? 'nuevos' : 'incluidos';
     blobCache = new Map([...rec.photos, ...(rec.overlays || [])].map((ph) => [ph.id, ph.blob]));
     project = { id: rec.id, name: rec.name };
-    state = next.photos.length ? next : { ...next, step: 1 };
+    state = next.photos.length ? next : { ...next, step: 2 };
     leaveProjects();
     if (ovRes.failed) notify(`No se pudo abrir ${ovRes.failed === 1 ? '1 imagen encima' : `${ovRes.failed} imágenes encima`} de este collage; el resto sí. Si lo guardas de nuevo, se perderá.`, 'error');
     if (res.failed) notify(`No se pudo abrir ${res.failed === 1 ? '1 foto' : `${res.failed} fotos`} de este collage; el resto sí. Si lo guardas de nuevo, esas fotos se perderán.`, 'error');
@@ -1479,10 +1485,10 @@ async function syncInBackground() {
     if (!res.added.length) return;
     await loadInstalled();
     newStylesCount += res.added.length;
-    if (state.step === 2) renderStep(); // el paso Estilo se redibuja con lo nuevo
+    if (state.step === 1) renderStep(); // el paso Estilo se redibuja con lo nuevo
   } catch { /* sin packs nuevos: la app sigue con lo que tiene */ }
 }
-packsReady.then(() => { if (state.step === 2) renderStep(); }).then(syncInBackground);
+packsReady.then(() => { if (state.step === 1) renderStep(); }).then(syncInBackground);
 
 /* ---------- Instalación y modo sin conexión ---------- */
 function showUpdate(message, apply) {

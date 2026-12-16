@@ -10,9 +10,9 @@ export const PHOTO_LOAD_SIDE = 2560;
 // fotos 4:3: 1024x768 = 3,1 MB y 640x480 = 1,2 MB; 41 x 3,1 + 59 x 1,2 = unos 200 MB con 100 fotos
 // (cuadradas: 41 x 4,2 + 59 x 1,6 = unos 270 MB), frente a unos 315-420 MB si todas fueran de 1024 px.
 // Al exportar a 2160 px una pieza mide unos 86-100 px con 100 fotos (una destacada, unos 200 px): 640 sobra.
-// Como se eligen las fotos (paso 1) antes que el estilo (paso 2), con más de MAX_CELLS (24) fotos en total, que solo
-// caben en un mapa, ya se abren a tamaño de mapa; y al elegir un mapa con más de 24 fotos las mayores se reducen
-// (mapShrinkPlan). Así, con 100 fotos el pico ronda esos 200-270 MB y nunca 100 x 2560 px (unos 2 GB).
+// El estilo se elige antes que las fotos: con un mapa ya elegido las fotos se abren a tamaño de mapa desde el principio;
+// con más de MAX_CELLS (24) fotos en total, que solo caben en un mapa, también; y al cambiar a un mapa con más de 24
+// fotos las mayores se reducen (mapShrinkPlan). Así, con 100 fotos el pico ronda esos 200-270 MB y nunca 100 x 2560 px (unos 2 GB).
 export const MAP_PHOTO_SIDE = 1024;
 export const MAP_PHOTO_SIDE_MANY = 640;
 export const MAP_MANY_AFTER = 40;

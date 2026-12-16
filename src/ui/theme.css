@@ -125,7 +125,9 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .btn-ghost { border-color: var(--linea); color: var(--hueso); }
 .btn-quiet { border-color: var(--linea); background: var(--grafito-2); min-height: 48px; }
 
-/* Paso 1 */
+/* Paso Fotos */
+.slots { display: flex; align-items: center; min-height: 44px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--r-m); background: var(--grafito-2); border: 1px solid var(--linea); color: var(--hueso-2); font-size: 14px; font-weight: 600; }
+.slots.full { background: var(--acento); border-color: var(--acento); color: #1E1F22; }
 .dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 148px; padding: 20px; border: 1px dashed rgba(239, 235, 228, 0.28); border-radius: var(--r-l); background: var(--grafito-2); text-align: center; cursor: pointer; }
 .dropzone svg { width: 28px; height: 28px; color: var(--acento-texto); }
 .dropzone strong { font-weight: 600; }

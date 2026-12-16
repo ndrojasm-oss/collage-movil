@@ -153,7 +153,7 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
 export function hasWorkToSave(state) {
   return !!state && Array.isArray(state.photos) && state.photos.length > 0;
 }
-/** Guardado automático (al ocultarse la página): solo con fotos y desde el paso 2 (Estilo). */
+/** Guardado automático (al ocultarse la página): solo con fotos y desde el paso 2 (Fotos). */
 export function shouldAutosave(state) {
   return hasWorkToSave(state) && Number(state.step) >= 2;
 }
