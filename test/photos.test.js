@@ -104,3 +104,63 @@ test('photoLoadSide: 2560 normal; en mapas 1024 y, con más de 40 fotos cargadas
   assert.equal(photoLoadSide(true, 40), 1024);
   assert.equal(photoLoadSide(true, 41), 640);
 });
+
+/* ---------- Revisión final: tamaños de mapa en el flujo normal (pasos 1 y 2) y al reabrir ---------- */
+import { mapShrinkPlan, storedPhotoSide, shrinkBitmap, decodeStored } from '../src/core/photos.js';
+import { photoLoadSide as loadSide } from '../src/core/photos.js';
+
+test('photoLoadSide: con más de 24 fotos en total (solo caben en un mapa) se abren a tamaño de mapa aunque aún no haya mapa', () => {
+  assert.equal(loadSide(false, 0, 24), PHOTO_LOAD_SIDE, '24 fotos caben en un collage normal');
+  assert.equal(loadSide(false, 0, 25), 1024);
+  assert.equal(loadSide(false, 40, 80), 1024);
+  assert.equal(loadSide(false, 41, 80), 640);
+  assert.equal(loadSide(false, 79, 80), 640);
+  assert.equal(loadSide(true, 0, 3), 1024, 'con mapa elegido manda el mapa');
+});
+
+test('mapShrinkPlan: solo en mapa con más de 24 fotos, y solo las que pasan del tamaño de su posición', () => {
+  const ph = (i, w, h) => ({ id: `p${i}`, width: w, height: h });
+  const big = Array.from({ length: 30 }, (_, i) => ph(i, 2560, 1920));
+  assert.deepEqual(mapShrinkPlan(false, big), [], 'sin mapa no se toca nada');
+  assert.deepEqual(mapShrinkPlan(true, big.slice(0, 24)), [], 'con 24 o menos se quedan como están');
+  const plan = mapShrinkPlan(true, big);
+  assert.equal(plan.length, 30);
+  assert.deepEqual(plan[0], { index: 0, id: 'p0', w: 1024, h: 768 });
+  const many = Array.from({ length: 50 }, (_, i) => (i === 3 ? ph(i, 1000, 800) : i === 45 ? ph(i, 480, 640) : ph(i, 1024, 768)));
+  const p2 = mapShrinkPlan(true, many);
+  assert.deepEqual(p2.map((x) => x.index), [41, 42, 43, 44, 46, 47, 48, 49], 'las de 1024 de más allá de la 41.ª pasan a 640');
+  assert.deepEqual(p2[0], { index: 41, id: 'p41', w: 640, h: 480 });
+});
+
+test('storedPhotoSide: al reabrir, mapa o más de 24 fotos -> tamaño de mapa por posición; si no, tamaño completo (null)', () => {
+  assert.equal(storedPhotoSide(false, 10, 0), null);
+  assert.equal(storedPhotoSide(false, 24, 23), null);
+  assert.equal(storedPhotoSide(true, 3, 0), 1024);
+  assert.equal(storedPhotoSide(false, 25, 0), 1024);
+  assert.equal(storedPhotoSide(false, 100, 40), 1024);
+  assert.equal(storedPhotoSide(false, 100, 41), 640);
+});
+
+test('shrinkBitmap reduce desde el bitmap con resizeQuality high, y no hace nada si ya cabe', async () => {
+  const { calls } = fake(0, 0);
+  const src = { width: 2560, height: 1920 };
+  const r = await shrinkBitmap(src, 1024);
+  assert.equal(calls[0].src, src);
+  assert.deepEqual(calls[0].opts, { resizeWidth: 1024, resizeHeight: 768, resizeQuality: 'high' });
+  assert.equal(r.width, 1024); assert.equal(r.height, 768);
+  assert.equal(await shrinkBitmap({ width: 800, height: 600 }, 1024), null);
+  assert.equal(calls.length, 1);
+});
+
+test('decodeStored: sin tamaño decodifica tal cual; con tamaño reduce y cierra el bitmap completo', async () => {
+  const { calls, bitmaps } = fake(2048, 1536);
+  const blob = { size: 1 };
+  const a = await decodeStored(blob, null);
+  assert.equal(a.width, 2048); assert.equal(calls.length, 1);
+  const b = await decodeStored(blob, 640);
+  assert.equal(b.width, 640); assert.equal(b.height, 480);
+  assert.equal(bitmaps[1].closed, true, 'el de 2048 se cierra');
+  assert.equal(bitmaps[2].closed, false);
+  const c = await decodeStored(blob, 4096);
+  assert.equal(c.width, 2048, 'nunca amplía');
+});

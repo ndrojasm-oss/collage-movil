@@ -191,15 +191,17 @@ export function projectAfterDelete(project, deletedId) {
   return { project, resetWorking: false };
 }
 /**
- * Decodifica las fotos guardadas con `decode(blob)`. Una foto rota se salta y se cuenta;
+ * Decodifica las fotos guardadas con `decode(blob, index, count)`. Una foto rota se salta y se cuenta;
  * si fallan todas, error en español. Los bitmaps ya abiertos se cierran si todo falla.
  */
 export async function decodeProjectPhotos(stored, metaById, decode) {
   const photos = [];
   let failed = 0;
-  for (const ph of stored || []) {
+  const list = stored || [];
+  for (let i = 0; i < list.length; i++) {
+    const ph = list[i];
     try {
-      const bitmap = await decode(ph.blob);
+      const bitmap = await decode(ph.blob, i, list.length); // posición y total: los mapas se abren más pequeños
       const m = (metaById && metaById.get(ph.id)) || {};
       photos.push({ id: ph.id, ...(typeof m.name === 'string' ? { name: m.name } : {}), bitmap, width: bitmap.width, height: bitmap.height });
     } catch { failed++; }

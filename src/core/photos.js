@@ -1,4 +1,5 @@
 // Carga de fotos: orientación EXIF aplicada y reducción antes de pintar.
+import { MAX_CELLS } from './style.js';
 
 // Lado mayor al abrir una foto: suficiente para exportar a 2160 px (las celdas son más pequeñas que el lienzo)
 // y mucho más ligero en memoria que 4096 con muchas fotos.
@@ -9,15 +10,66 @@ export const PHOTO_LOAD_SIDE = 2560;
 // fotos 4:3: 1024x768 = 3,1 MB y 640x480 = 1,2 MB; 41 x 3,1 + 59 x 1,2 = unos 200 MB con 100 fotos
 // (cuadradas: 41 x 4,2 + 59 x 1,6 = unos 270 MB), frente a unos 315-420 MB si todas fueran de 1024 px.
 // Al exportar a 2160 px una pieza mide unos 86-100 px con 100 fotos (una destacada, unos 200 px): 640 sobra.
-// Las fotos ya cargadas a más resolución (antes de elegir el mapa) se quedan como están.
+// Como se eligen las fotos (paso 1) antes que el estilo (paso 2), con más de MAX_CELLS (24) fotos en total, que solo
+// caben en un mapa, ya se abren a tamaño de mapa; y al elegir un mapa con más de 24 fotos las mayores se reducen
+// (mapShrinkPlan). Así, con 100 fotos el pico ronda esos 200-270 MB y nunca 100 x 2560 px (unos 2 GB).
 export const MAP_PHOTO_SIDE = 1024;
 export const MAP_PHOTO_SIDE_MANY = 640;
 export const MAP_MANY_AFTER = 40;
 
-/** Lado mayor con el que abrir una foto nueva: mapStyle = el estilo actual es de país; loadedCount = fotos ya cargadas. */
-export function photoLoadSide(mapStyle, loadedCount) {
-  if (!mapStyle) return PHOTO_LOAD_SIDE;
-  return loadedCount > MAP_MANY_AFTER ? MAP_PHOTO_SIDE_MANY : MAP_PHOTO_SIDE;
+/** Lado de mapa para la foto en la posición `index` (base 0): 1024 hasta la 41.ª y 640 después. */
+function mapSideAt(index) {
+  return index > MAP_MANY_AFTER ? MAP_PHOTO_SIDE_MANY : MAP_PHOTO_SIDE;
+}
+
+/**
+ * Lado mayor con el que abrir una foto nueva: mapStyle = el estilo actual es de país; loadedCount = fotos ya
+ * cargadas (posición de la nueva); total = fotos que habrá al terminar de cargar las elegidas.
+ */
+export function photoLoadSide(mapStyle, loadedCount, total = 0) {
+  if (!mapStyle && !(total > MAX_CELLS)) return PHOTO_LOAD_SIDE;
+  return mapSideAt(loadedCount);
+}
+
+/**
+ * Fotos que hay que reducir al usar un mapa: solo con más de MAX_CELLS fotos (con menos pueden volver a un collage
+ * normal y conviene su resolución). Devuelve [{ index, id, w, h }] de las que pasan del lado de su posición.
+ */
+export function mapShrinkPlan(isMap, photos) {
+  const list = Array.isArray(photos) ? photos : [];
+  if (!isMap || list.length <= MAX_CELLS) return [];
+  const plan = [];
+  list.forEach((p, index) => {
+    if (!p || !(p.width > 0 && p.height > 0)) return;
+    const { w, h } = downscaleSize(p.width, p.height, mapSideAt(index));
+    if (w !== p.width || h !== p.height) plan.push({ index, id: p.id, w, h });
+  });
+  return plan;
+}
+
+/** Lado con el que decodificar la foto `index` de un proyecto guardado de `count` fotos; null = tal cual. */
+export function storedPhotoSide(isMap, count, index) {
+  if (!isMap && !(count > MAX_CELLS)) return null;
+  return mapSideAt(index);
+}
+
+/** Copia reducida de un bitmap (lado mayor maxSide) o null si ya cabe. No cierra el original. */
+export async function shrinkBitmap(bitmap, maxSide) {
+  const { w, h } = downscaleSize(bitmap.width, bitmap.height, maxSide);
+  if (w === bitmap.width && h === bitmap.height) return null;
+  const small = await createImageBitmap(bitmap, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+  return { bitmap: small, width: small.width, height: small.height };
+}
+
+/** Decodifica una foto guardada; con maxSide la reduce y cierra la decodificada completa. Devuelve el bitmap. */
+export async function decodeStored(blob, maxSide) {
+  const full = await createImageBitmap(blob);
+  if (maxSide == null) return full;
+  let small;
+  try { small = await shrinkBitmap(full, maxSide); } catch (e) { full.close?.(); throw e; }
+  if (!small) return full;
+  full.close?.();
+  return small.bitmap;
 }
 
 /** Tamaño reducido para que el lado mayor no pase de maxSide; nunca amplía. */

@@ -480,3 +480,29 @@ test('mapas: al intercambiar una destacada con otra foto, la destacada se queda 
   assert.equal(none.featured.size, 0);
   assert.equal(swapInMap(s, 1, 9), s, 'índice fuera de rango');
 });
+
+/* ---------- Revisión final ---------- */
+import { smartCropProgress, PHOTOS_HINT } from '../src/ui/steps.js';
+import { styleCapacity as styleCapacityOf } from '../src/core/mosaic.js';
+
+test('shufflePhotos solo mezcla las fotos que caben en el estilo: las que quedan fuera no cambian', () => {
+  let s = setStyle(addPhotos(createState(LIST), many(105)), 'pais-prueba', LIST);
+  const outBefore = leftOutPhotos(s, LIST).map((p) => p.id);
+  const a = shufflePhotos(s, () => 0.3, LIST);
+  assert.deepEqual(leftOutPhotos(a, LIST).map((p) => p.id), outBefore);
+  assert.deepEqual(a.photos.slice(100).map((p) => p.id), s.photos.slice(100).map((p) => p.id));
+  assert.notDeepEqual(a.photos.slice(0, 100).map((p) => p.id), s.photos.slice(0, 100).map((p) => p.id));
+  assert.deepEqual(a.photos.slice(0, 100).map((p) => p.id).sort(), s.photos.slice(0, 100).map((p) => p.id).sort());
+  // estilo de 2 celdas con 5 fotos: solo se mezclan las 2 primeras
+  const two = BUILTIN_STYLES.find((x) => styleCapacityOf(x) === 2);
+  if (two) {
+    const t = setStyle(addPhotos(createState(BUILTIN_STYLES), many(5)), two.id, BUILTIN_STYLES);
+    const b = shufflePhotos(t, () => 0, BUILTIN_STYLES);
+    assert.deepEqual(b.photos.slice(2).map((p) => p.id), ['m2', 'm3', 'm4']);
+  }
+});
+
+test('smartCropProgress cuenta la foto en curso y PHOTOS_HINT recuerda los mapas', () => {
+  assert.equal(smartCropProgress(12, 100), 'Buscando lo importante… 12 de 100');
+  assert.match(PHOTOS_HINT, /Hasta 100 fotos en los mapas/);
+});

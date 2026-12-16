@@ -593,3 +593,10 @@ test('projects conserva featured; proyectos viejos abren sin destacadas y los id
   assert.equal(restoreState({ featured: many.map((p) => p.id) }, many).featured.size, 10);
   assert.deepEqual(serializeState(createState(BUILTIN_STYLES)).featured, []);
 });
+
+test('decodeProjectPhotos pasa a decode la posición y el total de fotos guardadas (tamaño de mapa al reabrir)', async () => {
+  const stored = [{ id: 'a', blob: 1 }, { id: 'b', blob: 2 }, { id: 'c', blob: 3 }];
+  const seen = [];
+  await decodeProjectPhotos(stored, new Map(), async (blob, index, count) => { seen.push([blob, index, count]); return { width: 1, height: 1 }; });
+  assert.deepEqual(seen, [[1, 0, 3], [2, 1, 3], [3, 2, 3]]);
+});

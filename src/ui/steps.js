@@ -116,14 +116,28 @@ export function swapInMap(state, i, j) {
 }
 
 // Mezclar: otro orden de las fotos (Fisher-Yates con `rng`, Math.random en la app). Las destacadas siguen siéndolo.
-export function shufflePhotos(state, rng = Math.random) {
+// Solo se mezclan las fotos que están en una celda del estilo actual: las que quedan fuera (y la foto de fondo
+// elegida) no cambian de sitio, así el aviso de "fuera" sigue nombrando las mismas fotos.
+export function shufflePhotos(state, rng = Math.random, styles = ALL_STYLES) {
   const photos = state.photos.slice();
-  for (let i = photos.length - 1; i > 0; i--) {
+  const style = styles.find((s) => s.id === state.styleId);
+  const pos = style
+    ? splitBackdrop(style, photos, state.backdropPhotoId).indices.slice(0, styleCapacity(style))
+    : photos.map((_, i) => i);
+  for (let i = pos.length - 1; i > 0; i--) {
     const j = Math.min(i, Math.floor(rng() * (i + 1)));
-    [photos[i], photos[j]] = [photos[j], photos[i]];
+    [photos[pos[i]], photos[pos[j]]] = [photos[pos[j]], photos[pos[i]]];
   }
   return { ...state, photos };
 }
+
+// Progreso del corte inteligente: foto en curso de cuántas.
+export function smartCropProgress(k, n) {
+  return `Buscando lo importante… ${k} de ${n}`;
+}
+
+// Ayuda del paso 1: el estilo (y el mapa) se elige después de las fotos.
+export const PHOTOS_HINT = 'Puedes elegir varias a la vez. Hasta 100 fotos en los mapas';
 
 // Foto de fondo de los estilos con backdrop 'chosen'. Un id que no es de ninguna foto no cambia nada.
 export function setBackdropPhoto(state, id) {

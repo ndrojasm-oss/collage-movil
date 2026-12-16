@@ -2,7 +2,7 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
-import { loadPhoto, downscaleSize, photoLoadSide } from '../core/photos.js';
+import { loadPhoto, downscaleSize, photoLoadSide, mapShrinkPlan, shrinkBitmap, storedPhotoSide, decodeStored } from '../core/photos.js';
 import { layoutCells, isShapeStyle, styleCapacity, pieceCount } from '../core/mosaic.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
@@ -38,7 +38,7 @@ import {
   ALL_STYLES, COLLAGE_STYLES, CAROUSEL_LIST, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
-  toggleFeatured, shufflePhotos, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
+  toggleFeatured, shufflePhotos, smartCropProgress, PHOTOS_HINT, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
@@ -443,6 +443,43 @@ function toggleFeaturedFromPreview(id) {
   schedulePreview();
 }
 
+/* ---------- Fotos más pequeñas en los mapas ---------- */
+// Al usar un mapa con más de 24 fotos, las que se abrieron grandes (antes de elegirlo) se reducen al tamaño de mapa
+// de su posición (core/photos.js), de una en una y sin bloquear. El bitmap grande se cierra cuando ningún guardado
+// lo necesita y su JPEG guardado en caché se olvida: el proyecto guardará la versión pequeña.
+let shrinking = null; // promesa de la reducción en curso (exportar y el corte inteligente la esperan)
+function shrinkForMapSoon() {
+  if (shrinking || !mapStyle() || !mapShrinkPlan(true, state.photos).length) return;
+  shrinking = shrinkForMap().catch(() => {}).finally(() => { shrinking = null; shrinkForMapSoon(); });
+}
+async function shrinkForMap() {
+  const token = workToken;
+  const tried = new Set();
+  const total = mapShrinkPlan(true, state.photos).length;
+  const started = Date.now();
+  let done = 0, told = false;
+  for (;;) {
+    if (token !== workToken || !mapStyle()) break;
+    const next = mapShrinkPlan(true, state.photos).find((x) => !tried.has(x.id));
+    if (!next) break;
+    tried.add(next.id);
+    const p = state.photos[next.index];
+    let small = null;
+    try { small = p && p.bitmap ? await shrinkBitmap(p.bitmap, Math.max(next.w, next.h)) : null; } catch { small = null; }
+    if (!small) continue;
+    const cur = state.photos.find((x) => x.id === next.id);
+    if (token !== workToken || !cur || cur.bitmap !== p.bitmap) { small.bitmap.close?.(); continue; }
+    const old = cur.bitmap;
+    state = { ...state, photos: state.photos.map((x) => (x.id === next.id ? { ...x, ...small } : x)) };
+    blobCache.delete(next.id);
+    releaseWhenSaved(saveQueue, () => { old.close?.(); blobCache.delete(next.id); });
+    done++;
+    if (Date.now() - started > 700) { told = true; notify(`Preparando las fotos para el mapa… ${done} de ${total}`); }
+  }
+  if (told) notify('Fotos listas para el mapa');
+  if (token === workToken && state.step === 3) schedulePreview();
+}
+
 /* ---------- Navegación ---------- */
 function go(next) {
   const leavingAdjust = state.step === 3 && next.step !== 3 && next.photos.length > 0;
@@ -450,6 +487,7 @@ function go(next) {
   renderChrome();
   renderStep();
   stage.scrollTop = 0;
+  shrinkForMapSoon();
   // Guardado automático al salir de Ajustes: no bloquea y, si falla, avisa sin perder nada.
   if (leavingAdjust) saveProject(state).catch((e) => notify(storageErrorMessage(e), 'error'));
 }
@@ -517,8 +555,7 @@ function thumbCanvas(photo) {
 function stepFotos() {
   const n = state.photos.length;
   stage.append(el('p', { class: 'lead' }, 'Elige las fotos de tu collage. Se quedan en tu móvil: no se suben a ningún sitio.'));
-  const hint = mapStyle() ? 'Hasta 100 fotos en los mapas' : 'Puedes seleccionar varias a la vez';
-  const label = el('label', { class: 'dropzone' }, `${icon('plus')}<strong>${n ? 'Añadir más fotos' : 'Elegir fotos'}</strong><small>${hint}</small>`);
+  const label = el('label', { class: 'dropzone' }, `${icon('plus')}<strong>${n ? 'Añadir más fotos' : 'Elegir fotos'}</strong><small>${PHOTOS_HINT}</small>`);
   const input = el('input', { type: 'file', accept: 'image/*', multiple: '', class: 'visually-hidden', id: 'file-input' });
   label.append(input);
   stage.append(label);
@@ -530,11 +567,13 @@ function stepFotos() {
     const loaded = [];
     const failed = [];
     const onMap = mapStyle();
+    const total = state.photos.length + files.length; // más de 24 solo caben en un mapa: ya a tamaño de mapa
     for (const f of files) {
       if (files.length > 1) label.querySelector('strong').textContent = `Cargando fotos… ${loaded.length + failed.length + 1} de ${files.length}`;
       try {
-        // En los mapas (hasta 100 fotos) se abren más pequeñas para no agotar la memoria del móvil (core/photos.js).
-        const p = await loadPhoto(f, photoLoadSide(onMap, state.photos.length + loaded.length));
+        // En los mapas (hasta 100 fotos), o con más de 24 fotos (solo caben en un mapa), se abren más pequeñas para
+        // no agotar la memoria del móvil (core/photos.js).
+        const p = await loadPhoto(f, photoLoadSide(onMap, state.photos.length + loaded.length, total));
         const date = await readPhotoDate(f).catch(() => null);
         loaded.push({ id: newPhotoId(), name: f.name, ...p, ...(date ? { date } : {}) });
       } catch {
@@ -885,11 +924,17 @@ function smartCropGroup() {
   btn.addEventListener('click', async () => {
     btn.disabled = true; undo.disabled = true;
     msg.textContent = 'Buscando lo importante…';
+    if (shrinking) await shrinking; // las fotos del mapa aún se están reduciendo: se usan ya las nuevas
     const ctx = { token: workToken, projectId: project.id, step: state.step };
     const cellIdx = cellPhotoIdx().slice(0, styleCapacity(styleById(state.styleId)));
     const snapshot = cellIdx.map((i) => state.photos[i]);
     const found = new Map();
-    for (const p of snapshot) found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
+    let k = 0;
+    for (const p of snapshot) {
+      k++;
+      if (snapshot.length > 1) msg.textContent = smartCropProgress(k, snapshot.length);
+      found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
+    }
     // Si mientras tanto se abrió otro proyecto o se cambió de paso, el resultado ya no es de esta pantalla.
     if (ctx.token !== workToken || ctx.projectId !== project.id || ctx.step !== state.step) return;
     const foci = state.photos.map((p) => found.get(p.id) || null);
@@ -1001,7 +1046,7 @@ function mapGroup() {
   if (!mapStyle()) return null;
   const g = el('div', { class: 'group map-group' }, '<div class="lbl">Mapa</div>');
   const btn = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-shuffle' }, 'Mezclar');
-  btn.addEventListener('click', () => { state = shufflePhotos(state, Math.random); schedulePreview(); });
+  btn.addEventListener('click', () => { state = shufflePhotos(state, Math.random, allStyles()); schedulePreview(); });
   g.append(btn, el('p', { class: 'note', id: 'featured-msg', role: 'status', 'aria-live': 'polite' }, featuredNote()));
   return g;
 }
@@ -1128,6 +1173,7 @@ async function runExport(action, buttons, pressed, status) {
   let big = null;
   try {
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // deja pintar el estado
+    if (shrinking) await shrinking; // nunca se pinta con un bitmap que se está cambiando
     await ensureFonts(fontsInUse()); // nunca se exporta con la letra de reserva (con tope de tiempo)
     const { w, h } = carousel ? carouselStripSize(slides, state.exportFrame) : exportSize(state.format);
     const style = styleById(state.styleId);
@@ -1365,11 +1411,14 @@ async function openProject(id, actions) {
     const rec = await store.get(id);
     if (!rec) throw new ProjectStoreError('Ese collage ya no está guardado.', 'no-existe');
     const meta = new Map(((rec.data && Array.isArray(rec.data.photos)) ? rec.data.photos : []).filter((m) => m && m.id != null).map((m) => [m.id, m]));
-    const res = await decodeProjectPhotos(rec.photos, meta, (blob) => createImageBitmap(blob));
+    await packsReady; // los estilos instalados deben estar cargados para reconocer los de un pack (y los mapas)
+    // Un mapa, o más de 24 fotos (solo caben en un mapa), se abre a tamaño de mapa y no a 2048 px (core/photos.js).
+    const d = rec.data || {};
+    const onMap = d.mode !== 'carrusel' && isShapeStyle(collageStyles().find((s) => s.id === d.styleId));
+    const res = await decodeProjectPhotos(rec.photos, meta, (blob, i, count) => decodeStored(blob, storedPhotoSide(onMap, count, i)));
     decoded = res.photos;
     const ovRes = await decodeProjectOverlays(rec.overlays, (blob) => createImageBitmap(blob));
     decodedOv = ovRes.overlays;
-    await packsReady; // los estilos instalados deben estar cargados para reconocer los de un pack
     const next = restoreState(rec.data, decoded, collageStyles(), carouselList(), decodedOv);
     dropCurrent();
     styleTab = isInstalledId(next.styleId) ? 'nuevos' : 'incluidos';
