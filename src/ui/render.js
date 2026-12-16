@@ -359,7 +359,23 @@ function sceneGeometry(ctx, scene, photos, opts) {
     }
     return null;
   });
-  const plan = planScene({ W, H, t, rects, decor: measured, uniform: shaped });
+  // Comprobación con lo que se dibuja de verdad (celdas y marcos llevados por el mapa, y luego girados): si algo se sale del
+  // lienzo, el tamaño se reduce hasta que quepa.
+  const fits = (xf) => {
+    const actual = [];
+    cells.forEach((c, i) => {
+      if (!(c.w > 0 && c.h > 0)) return;
+      const rot = style.cells[i] && isNum(style.cells[i].rotate) ? style.cells[i].rotate : 0;
+      const m = mapRect(c, xf);
+      actual.push(rotatedBounds(m, rot));
+      for (const d of frames) {
+        const r = frameRect(d, c);
+        if (r) actual.push(rotatedBounds(mapRect(r, xf), rot, m.x + m.w / 2, m.y + m.h / 2));
+      }
+    });
+    return actual.every((r) => r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= W + 0.5 && r.y + r.h <= H + 0.5);
+  };
+  const plan = planScene({ W, H, t, rects, decor: measured, uniform: shaped, fits });
   return { xf: plan.xf, inside: new Set([...plan.inside].map((i) => decor[i])) };
 }
 
@@ -398,9 +414,10 @@ function drawLayer(ctx, base, photos, opts, part) {
   }
   const shaped = isShapeStyle(style);
   const featured = shaped ? featuredSet(opts.featured) : null;
-  const cells = scaledCells(shaped
+  const rawCells = shaped
     ? layoutCells(style, W, H, { gap: opts.gap, count: Array.isArray(photos) ? photos.length : 0, featured })
-    : computeCells(style, W, H, { gap: opts.gap }), xf);
+    : computeCells(style, W, H, { gap: opts.gap });
+  const cells = scaledCells(rawCells, xf);
   const shapeBox = shaped ? mapRect(shapeRect(style, W, H), xf) : null;
   if (shaped) {
     ctx.save();
@@ -434,7 +451,7 @@ function drawLayer(ctx, base, photos, opts, part) {
       const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
-    if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
+    if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell, rawCells[i], xf));
     let own = style.cells[i] && isNum(style.cells[i].radius) ? style.cells[i].radius * k : radius;
     if (shaped) own = Math.min(own, 0.25 * Math.min(cell.w, cell.h)); // con 100 piezas, esquinas proporcionadas
     roundedPath(ctx, cell, own);

@@ -45,7 +45,7 @@ const overlaps = (a, b) => a.x < b.x + b.w - EPS && a.x + a.w > b.x + EPS && a.y
  * "inside" es la decoración que se superpone a las fotos y se mueve con ellas; el resto queda fija y recorta el área libre.
  * Con t = 0 el mapa es exactamente la identidad. uniform: escala igual en x e y (mapas).
  */
-export function planScene({ W, H, t, rects, decor = [], uniform = false, edge = EDGE, maxAspect = MAX_ASPECT }) {
+export function planScene({ W, H, t, rects, decor = [], uniform = false, edge = EDGE, maxAspect = MAX_ASPECT, fits }) {
   const none = { xf: IDENTITY, inside: new Set() };
   const tt = clamp01(t);
   if (!(tt > 0) || !(W > 0) || !(H > 0)) return none;
@@ -88,7 +88,18 @@ export function planScene({ W, H, t, rects, decor = [], uniform = false, edge = 
   const lerp = (a, b) => a + tt * (b - a);
   const x0 = lerp(P.x, T.x0), x1 = lerp(P.x + P.w, T.x1), y0 = lerp(P.y, T.y0), y1 = lerp(P.y + P.h, T.y1);
   const sx = (x1 - x0) / P.w, sy = (y1 - y0) / P.h;
-  return { xf: { sx, sy, tx: x0 - sx * P.x, ty: y0 - sy * P.y }, inside };
+  const plan = { xf: { sx, sy, tx: x0 - sx * P.x, ty: y0 - sy * P.y }, inside };
+  // fits(xf): comprobación con la geometría real dibujada (giros y marcos). Si no cabe, se baja t hasta que quepa.
+  if (typeof fits === 'function' && !fits(plan.xf)) {
+    let lo = 0, hi = tt;
+    for (let k = 0; k < 12; k++) {
+      const mid = (lo + hi) / 2;
+      if (fits(planScene({ W, H, t: mid, rects, decor, uniform, edge, maxAspect }).xf)) lo = mid; else hi = mid;
+    }
+    const safe = planScene({ W, H, t: lo, rects, decor, uniform, edge, maxAspect });
+    return { xf: safe.xf, inside };
+  }
+  return plan;
 }
 
 /** Rect llevado por el mapa afín. */

@@ -1,5 +1,6 @@
 // Dibujo de elementos decorativos. Los packs no son de confianza: todo valor
 // se valida y lo desconocido o malformado se ignora en silencio.
+import { mapRect, isIdentity } from '../core/zoomfit.js';
 import { FONT_TITLE, FONT_BODY, fontFamily, fontById, isFontId } from '../core/fonts.js';
 export { FONT_TITLE, FONT_BODY };
 
@@ -21,15 +22,19 @@ function frameInsets(d, cell) {
   const chin = isNum(d.chin) ? side * frac(d.chin, 0, 0.6) : polaroid ? pad * 2.2 : 0;
   return { side, polaroid, pad, chin };
 }
-export function drawFrame(ctx, d, cell) {
+// ref + xf (tamaño del collage): el marco se mide en la celda SIN escalar y se lleva por el mismo mapa afín que la celda,
+// igual que lo planea el tamaño (core/zoomfit.js); así no se pasa del área prevista cuando sx y sy son distintos.
+export function drawFrame(ctx, d, cell, ref, xf) {
   if (d.style !== 'polaroid' && d.style !== 'solid') return;
   const { side, polaroid, pad, chin } = frameInsets(d, cell);
+  const box = ref && xf && !isIdentity(xf) ? mapRect(frameRect(d, ref), xf)
+    : { x: cell.x - pad, y: cell.y - pad, w: cell.w + pad * 2, h: cell.h + pad + chin };
   ctx.save();
   ctx.shadowColor = polaroid ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = Math.max(pad, side * 0.02) * 1.5;
   ctx.shadowOffsetY = Math.max(pad, side * 0.02) * 0.4;
   ctx.fillStyle = color(d.color, polaroid ? '#FAF8F4' : '#000000');
-  ctx.fillRect(cell.x - pad, cell.y - pad, cell.w + pad * 2, cell.h + pad + chin);
+  ctx.fillRect(box.x, box.y, box.w, box.h);
   ctx.restore();
 }
 

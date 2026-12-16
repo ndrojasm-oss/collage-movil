@@ -310,7 +310,6 @@ function attachGestures(canvas) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const p = pos(e);
     if (pointers.size === 0) {
-      gestureXf = null;
       gestureXf = { canvas, xf: sceneXf(canvas) };
       // Un toque que empieza sobre un sello (el de más arriba primero) mueve o escala ese sello; fuera de ellos, todo sigue igual.
       const oi = ovHit(p);

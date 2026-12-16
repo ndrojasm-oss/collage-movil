@@ -940,6 +940,8 @@ test('a Tamaño 1 las fotos ocupan más, nada sale del lienzo y los textos no pi
         const bg = c1.boxes.fill[0];
         assert.deepEqual([bg.x0, bg.y0, bg.x1, bg.y1], [0, 0, W, H], `${id}: el fondo ocupa todo el lienzo`);
         for (const b of [...c1.boxes.cell, ...c1.boxes.text]) assert.ok(inside(b, W, H), `${id}: fuera del lienzo ${JSON.stringify(b)}`);
+        // Marcos (solid y polaroid, también girados): su relleno tampoco sale del lienzo.
+        for (const b of c1.boxes.fill.slice(1)) assert.ok(inside(b, W, H), `${id}: un marco sale del lienzo ${JSON.stringify(b)}`);
         assert.equal(c1.boxes.text.length, c0.boxes.text.length);
         c1.boxes.text.forEach((tb, i) => {
           const was = c0.boxes.cell.some((cb) => hit(c0.boxes.text[i], cb));
@@ -954,7 +956,7 @@ test('a Tamaño 1 las fotos ocupan más, nada sale del lienzo y los textos no pi
   // Sin pie, los estilos con margen a su alrededor crecen de verdad (los que ya llenan el lienzo, como portada, no).
   const grew = rows.filter((r) => !r.id.includes('pie') && r.g >= 1.05).length;
   const free = rows.filter((r) => !r.id.includes('pie')).length;
-  assert.ok(grew >= free * 0.7, `solo ${grew} de ${free} estilos crecen`);
+  assert.ok(grew >= free * 0.9, `solo ${grew} de ${free} estilos crecen`);
 });
 
 test('el collage llena el ancho o el alto libre (Cuarteto 4:5 sin pie)', () => {
