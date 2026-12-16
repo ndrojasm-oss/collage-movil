@@ -662,7 +662,9 @@ test('destacadas: pieza grande y borde terracota solo en la vista previa, nunca 
   assert.equal(terra(exp), 0);
   assert.equal(terra(pre), 1);
   const imgs = exp.calls.filter((c) => c[0] === 'drawImage');
-  assert.ok(imgs[3][8] > imgs[0][8] * 1.8, 'la destacada es más grande');
+  const area = imgs.map((c) => c[8] * c[9]);
+  const others = area.filter((_, i) => i !== 3).sort((a, b) => a - b);
+  assert.ok(area[3] > 1.8 * others[others.length >> 1], 'la destacada es más grande que la pieza mediana');
 });
 
 test('el borde de las destacadas va después del filtro (no se tiñe)', () => {
@@ -705,15 +707,16 @@ test('más de 100 fotos: solo se dibujan 100', () => {
   assert.equal(names(ctx).filter((x) => x === 'drawImage').length, 100);
 });
 
-test('mapa: la silueta lleva un tono suave de tierra y cada pieza su casilla en el color de fondo; con foto de fondo, no', () => {
-  const ctx = mapCtx();
-  renderCollage(ctx, PAIS_CO, photos(5), { ...mapOpts, background: '#EFEBE4' });
-  const fills = ctx.calls.filter((c) => c[0] === 'fillRect');
-  // fondo del lienzo, tierra (color de la decoración) y 5 casillas en el color de fondo
-  assert.equal(fills.length, 7);
-  assert.equal(fills[1][5], '#2E3035');
-  assert.ok(fills.slice(2).every((c) => c[5] === '#EFEBE4'));
-  const bd = mapCtx();
-  renderCollage(bd, { ...PAIS_CO, backdrop: { source: 'first', blur: 0 } }, photos(5), mapOpts);
-  assert.equal(bd.calls.filter((c) => c[0] === 'fillRect').length, 1);
+test('mapa: sin tinte ni casillas de fondo; las islas sin pieza (2 a 11 fotos) llevan un tono de tierra', () => {
+  const co = mapCtx();
+  renderCollage(co, PAIS_CO, photos(5), { ...mapOpts, background: '#EFEBE4' });
+  assert.equal(co.calls.filter((c) => c[0] === 'fillRect').length, 1, 'solo el fondo del lienzo');
+  assert.equal(names(co).filter((n) => n === 'fill').length, 0);
+  const es = mapCtx();
+  renderCollage(es, PAIS_ES, photos(5), mapOpts);
+  assert.equal(names(es).filter((n) => n === 'fill').length, 1, 'un relleno con las 11 islas');
+  assert.equal(es.calls.filter((c) => c[0] === 'moveTo').length, 11 + 12, '11 islas + 12 anillos del recorte');
+  const es12 = mapCtx();
+  renderCollage(es12, PAIS_ES, photos(12), mapOpts);
+  assert.equal(names(es12).filter((n) => n === 'fill').length, 0, 'con 12 fotos las islas tienen pieza');
 });

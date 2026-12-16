@@ -190,3 +190,9 @@ test('validateStyle exige una caja de mapa finita dentro de 0..1', () => {
     { x: 0, y: 0, w: NaN, h: 1 }, { x: 0, y: 0, w: Infinity, h: 1 }, { x: 0, y: 0.2, w: 1, h: 0.9 }, null, [],
   ]) assert.equal(validateStyle(mk(box)).ok, false, JSON.stringify(box));
 });
+
+test('validateStyle: un estilo de país debe tener cells vacías', () => {
+  const s = { ...base(), shape: { country: 'colombia', box: { x: 0, y: 0, w: 1, h: 1 } } };
+  assert.equal(validateStyle(s).ok, false, 'shape con celdas');
+  assert.equal(validateStyle({ ...s, cells: [] }).ok, true);
+});

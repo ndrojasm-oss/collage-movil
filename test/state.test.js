@@ -463,3 +463,19 @@ test('captionText en estilos de país cuenta las fotos usadas (hasta 100)', () =
   assert.match(captionText(s, LIST), /2020/);
   assert.match(captionText(s, LIST), /2022/);
 });
+
+test('mapas: al intercambiar una destacada con otra foto, la destacada se queda en su sitio y solo cambian esas dos', async () => {
+  const { swapInMap } = await import('../src/ui/steps.js');
+  let s = addPhotos(createState(BUILTIN_STYLES), many(6));
+  s = toggleFeatured(s, 'm1');
+  const out = swapInMap(s, 1, 4);
+  assert.deepEqual(out.photos.map((p) => p.id), ['m0', 'm4', 'm2', 'm3', 'm1', 'm5']);
+  assert.deepEqual([...out.featured], ['m4'], 'la pieza grande sigue en el puesto 1, ahora con m4');
+  // las dos destacadas o ninguna: solo se intercambian
+  const both = swapInMap(toggleFeatured(s, 'm4'), 1, 4);
+  assert.deepEqual([...both.featured].sort(), ['m1', 'm4']);
+  const none = swapInMap(addPhotos(createState(BUILTIN_STYLES), many(3)), 0, 2);
+  assert.deepEqual(none.photos.map((p) => p.id), ['m2', 'm1', 'm0']);
+  assert.equal(none.featured.size, 0);
+  assert.equal(swapInMap(s, 1, 9), s, 'índice fuera de rango');
+});

@@ -60,8 +60,9 @@ export function validateStyle(style) {
       }
     }
   }
-  if (hasShape && Array.isArray(style.cells) && style.cells.length === 0) {
-    // Estilo de país: las piezas se calculan del número de fotos (core/mosaic.js).
+  if (hasShape) {
+    // Estilo de país: las piezas se calculan del número de fotos (core/mosaic.js); no lleva celdas propias.
+    if (!Array.isArray(style.cells) || style.cells.length !== 0) errors.push('un estilo con shape debe tener cells: []');
   } else if (!Array.isArray(style.cells) || style.cells.length < 1) {
     errors.push('se necesita al menos 1 celda');
   } else if (style.cells.length > MAX_CELLS) {

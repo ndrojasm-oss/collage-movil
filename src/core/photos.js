@@ -8,7 +8,7 @@ export const PHOTO_LOAD_SIDE = 2560;
 // con más de 40 fotos ya cargadas las nuevas se abren a 640 px. Memoria decodificada (RGBA, 4 bytes por píxel),
 // fotos 4:3: 1024x768 = 3,1 MB y 640x480 = 1,2 MB; 41 x 3,1 + 59 x 1,2 = unos 200 MB con 100 fotos
 // (cuadradas: 41 x 4,2 + 59 x 1,6 = unos 270 MB), frente a unos 315-420 MB si todas fueran de 1024 px.
-// Al exportar a 2160 px una pieza mide unos 150-300 px con 100 fotos (el doble si es destacada): 640 sobra.
+// Al exportar a 2160 px una pieza mide unos 86-100 px con 100 fotos (una destacada, unos 200 px): 640 sobra.
 // Las fotos ya cargadas a más resolución (antes de elegir el mapa) se quedan como están.
 export const MAP_PHOTO_SIDE = 1024;
 export const MAP_PHOTO_SIDE_MANY = 640;

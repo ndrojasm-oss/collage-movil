@@ -39,7 +39,7 @@ import {
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
-  toggleFeatured, shufflePhotos, MAX_FEATURED, MSG_MAX_FEATURED,
+  toggleFeatured, shufflePhotos, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
 } from './steps.js';
 import { detectFocus } from './faces.js';
 
@@ -402,8 +402,11 @@ function attachGestures(canvas) {
       const from = g.cell;
       if (to >= 0 && to !== from) {
         const map = cellPhotoIdx();
-        const photos = to < map.length ? swapPhotos(state.photos, map[from], map[to]) : movePhoto(state.photos, map[from], state.photos.length);
-        state = { ...state, photos };
+        if (mapStyle() && to < map.length) state = swapInMap(state, map[from], map[to]);
+        else {
+          const photos = to < map.length ? swapPhotos(state.photos, map[from], map[to]) : movePhoto(state.photos, map[from], state.photos.length);
+          state = { ...state, photos };
+        }
       }
       reset();
     } else if (g.mode === 'pinch' && pointers.size === 1) {

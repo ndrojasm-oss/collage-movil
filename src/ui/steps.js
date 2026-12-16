@@ -94,6 +94,23 @@ export function toggleFeatured(state, id) {
   return { ...state, featured };
 }
 
+// Intercambio por arrastre en los mapas: si solo una de las dos fotos es destacada, la marca pasa a la otra, así la
+// pieza grande se queda donde estaba y solo cambian de sitio esas dos fotos (el resto del mosaico no se mueve).
+export function swapInMap(state, i, j) {
+  const list = state.photos;
+  if (i === j || !Number.isInteger(i) || !Number.isInteger(j) || i < 0 || j < 0 || i >= list.length || j >= list.length) return state;
+  const photos = list.slice();
+  [photos[i], photos[j]] = [photos[j], photos[i]];
+  const cur = state.featured instanceof Set ? state.featured : new Set();
+  const a = list[i].id, b = list[j].id;
+  let featured = cur;
+  if (cur.has(a) !== cur.has(b)) {
+    featured = new Set(cur);
+    if (cur.has(a)) { featured.delete(a); featured.add(b); } else { featured.delete(b); featured.add(a); }
+  }
+  return { ...state, photos, featured };
+}
+
 // Mezclar: otro orden de las fotos (Fisher-Yates con `rng`, Math.random en la app). Las destacadas siguen siéndolo.
 export function shufflePhotos(state, rng = Math.random) {
   const photos = state.photos.slice();

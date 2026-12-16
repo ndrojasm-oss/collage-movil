@@ -40,11 +40,10 @@
 // (par-impar, Path2D en el navegador) y cada una además dentro de su rect con hueco y esquinas: el resultado es la
 // intersección de las dos cosas, así que nada sale de la silueta. En España se dibuja además el marco fino del
 // recuadro de Canarias con el color de la decoración. Todo eso va bajo el filtro; el borde terracota de las
-// destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta). La silueta
-// lleva debajo un tono suave del color de la decoración (la costa sin piezas y las islas pequeñas siguen viéndose)
-// y cada pieza su casilla en el color de fondo (los huecos se ven como en los demás estilos).
+// destacadas es un marcador de vista previa (después del filtro y de los sellos; nunca se exporta). Con 2 a 11 fotos
+// las islas no llevan pieza y se pintan con un tono de tierra (color de la decoración, suave).
 import { computeCells } from '../core/style.js';
-import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect } from '../core/mosaic.js';
+import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect, uncoveredRings } from '../core/mosaic.js';
 import { shapePath } from '../core/geo.js';
 import { COUNTRIES } from '../data/countries.js';
 import { fitCover } from '../core/fit.js';
@@ -215,7 +214,7 @@ function defaultCreateCanvas(w, h) {
 
 /* ---------- Mosaico de país ---------- */
 const ACENTO = '#C8643C';
-const LAND_ALPHA = 0.14; // tono de la tierra sin piezas
+const LAND_ALPHA = 0.3; // tono de tierra de las islas sin pieza
 const pathCache = new Map(); // país + caja en px -> Path2D de la silueta (pocas entradas: vista previa y exportación)
 function silhouetteClip(ctx, style, W, H) {
   const shape = COUNTRIES[style.shape.country];
@@ -286,19 +285,23 @@ function drawLayer(ctx, style, photos, opts, part) {
   if (shaped) {
     ctx.save();
     silhouetteClip(ctx, style, W, H);
-    // Tierra: la silueta entera con un tono suave del color de la decoración, para que la costa que no cubre
-    // ninguna pieza (casillas con menos del 35 % dentro, islas pequeñas) siga dibujando el país. Debajo de cada
-    // pieza va su casilla entera en el color de fondo, así el hueco entre fotos se ve como en los demás estilos.
-    // Con foto de fondo no se pinta nada de esto (taparía el fondo).
-    if (content && !style.backdrop) {
-      const r = shapeRect(style, W, H);
+    // Islas sin pieza (2 a 11 fotos): tono de tierra, para que el país se lea entero.
+    const bare = content ? uncoveredRings(style.shape.country, Array.isArray(photos) ? photos.length : 0) : [];
+    if (bare.length) {
+      const shape = COUNTRIES[style.shape.country];
+      const rings = shapePath(shape, shapeRect(style, W, H));
       ctx.save();
       ctx.globalAlpha = LAND_ALPHA;
       ctx.fillStyle = decorColor(decor, bg);
-      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.beginPath();
+      for (const k of bare) {
+        const r = rings[k];
+        ctx.moveTo(r[0][0], r[0][1]);
+        for (let i = 1; i < r.length; i++) ctx.lineTo(r[i][0], r[i][1]);
+        ctx.closePath();
+      }
+      ctx.fill();
       ctx.restore();
-      ctx.fillStyle = bg;
-      cells.forEach((c) => { const o = c.outer || c; ctx.fillRect(o.x, o.y, o.w, o.h); });
     }
   }
   cells.forEach((cell, i) => {
