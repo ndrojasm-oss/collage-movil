@@ -376,3 +376,17 @@ test('si open ya fue rechazado por onblocked y luego tiene éxito, esa conexión
   assert.deepEqual(await store.list(), []); // reabre con una conexión nueva, no con la tardía
   assert.equal(calls, 2);
 });
+
+test('restoreState reconoce un estilo de pack instalado y, si falta, vuelve al primero como antes', () => {
+  const pack = { id: 'pack-uno', name: 'Uno', version: 1, formats: ['4:5'], background: '#111', cells: [{ x: 0, y: 0, w: 1, h: 1 }] };
+  const list = [...BUILTIN_STYLES, pack];
+  const data = { mode: 'collage', styleId: 'pack-uno', format: '4:5' };
+  const ok = restoreState(data, [], list, CAROUSEL_STYLES);
+  assert.equal(ok.styleId, 'pack-uno');
+  const missing = restoreState(data, [], BUILTIN_STYLES, CAROUSEL_STYLES);
+  assert.notEqual(missing.styleId, 'pack-uno');
+  assert.ok(BUILTIN_STYLES.some((s) => s.id === missing.styleId));
+  const car = { ...pack, id: 'pack-car', slides: 2 };
+  const rc = restoreState({ mode: 'carrusel', slides: 2, styleId: 'pack-car' }, [], BUILTIN_STYLES, [...CAROUSEL_STYLES, car]);
+  assert.equal(rc.styleId, 'pack-car');
+});
