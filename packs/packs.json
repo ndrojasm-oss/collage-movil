@@ -1,5 +1,13 @@
 {
   "packs": [
-    { "url": "ejemplo-1.json" }
+    {
+      "url": "viajes.json"
+    },
+    {
+      "url": "retratos.json"
+    },
+    {
+      "url": "carrusel.json"
+    }
   ]
 }

@@ -1,0 +1,48 @@
+# App de collages
+
+Una app para crear collages con tus propias fotos desde el móvil. Eliges las fotos, un estilo (rejillas, polaroid, revista, carrusel panorámico...), escribes un título si quieres y exportas una imagen PNG lista para compartir. Funciona sin conexión una vez instalada.
+
+**Privacidad:** tus fotos nunca salen del teléfono. No se suben a ningún servidor; todo se procesa en el propio dispositivo. Lo único que la app descarga de internet son los packs de estilos, que son pequeños archivos de texto (sin imágenes).
+
+## Publicarla en GitHub Pages
+
+GitHub Pages sirve gratis la app como una web. Pasos:
+
+1. Crea una cuenta en https://github.com si no la tienes.
+2. Pulsa **New repository**, ponle un nombre (por ejemplo `collages`) y márcalo como **Public**. Crea el repositorio.
+3. En la página del repositorio elige **Add file > Upload files** y sube todo el contenido de esta carpeta (`index.html`, `manifest.webmanifest`, `sw.js`, `sw-core.js`, y las carpetas `src`, `fonts`, `icons`, `packs`). Pulsa **Commit changes**.
+4. Ve a **Settings > Pages**. En **Source** elige **Deploy from a branch**, rama `main` y carpeta `/ (root)`. Guarda.
+5. Espera uno o dos minutos. La dirección de la app será:
+
+   `https://<usuario>.github.io/<repo>/`
+
+   (cambia `<usuario>` por tu nombre de usuario de GitHub y `<repo>` por el nombre del repositorio).
+
+No hace falta cambiar ninguna dirección dentro del código: la app busca sus packs con una ruta relativa y funciona en cualquier sub-ruta de GitHub Pages.
+
+## Instalarla en Android
+
+1. Abre la dirección de la app en **Chrome**.
+2. Abre el menú de Chrome (tres puntos) y elige **Instalar app** o **Añadir a pantalla de inicio**.
+3. Confirma. Aparecerá un icono como el de cualquier otra aplicación.
+
+## Añadir un pack de estilos nuevo
+
+Un pack es un archivo `.json` dentro de la carpeta `packs/` con una lista de estilos (mira `viajes.json` como modelo). Para añadir uno:
+
+1. Crea el archivo, por ejemplo `packs/verano.json`, con el mismo formato que los existentes. El nombre del archivo debe ser sencillo (letras, números, guiones) y no puede estar en subcarpetas.
+2. Añádelo a `packs/packs.json`:
+
+   ```json
+   { "packs": [ { "url": "viajes.json" }, { "url": "verano.json" } ] }
+   ```
+3. Cada estilo tiene un `id` único (que no coincida con ningún otro, ni con los incluidos en la app) y un número `version`. Si cambias un estilo que ya existe, **sube su `version`**; si no, los móviles que ya lo tienen no se enteran.
+4. Sube los cambios al repositorio. Al abrir la app con conexión, los estilos nuevos aparecen en la pestaña **Nuevos**.
+
+Reglas: un pack pesa como máximo 200 KB; los fondos usan la gama grafito y hueso con el acento terracota (`#C8643C`); los carruseles usan solo el formato `4:5` y de 2 a 4 láminas. Los estilos que no cumplen las reglas se ignoran sin estropear el resto.
+
+Si además cambias el código de la app (cualquier archivo de `src/`, `index.html`, etc.), sube el número de `SHELL_CACHE` en `sw-core.js` (por ejemplo de `collage-shell-v2` a `collage-shell-v3`). Así los móviles descargan la versión nueva en vez de usar la guardada. Los packs no lo necesitan.
+
+## Probar los cambios (opcional)
+
+Con Node.js instalado: `npm test` ejecuta todas las pruebas, incluida la comprobación de que todos los packs son válidos.

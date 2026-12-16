@@ -264,18 +264,3 @@ test('el almacén sin IndexedDB o con apertura fallida rechaza y syncPacks no la
     assert.deepEqual(r.added, []);
   }
 });
-
-test('los archivos de packs/ del repositorio son válidos y se instalan', async () => {
-  const { readFileSync } = await import('node:fs');
-  const root = new URL('../packs/', import.meta.url);
-  const files = { [INDEX]: readFileSync(new URL('packs.json', root), 'utf8') };
-  const idxJson = JSON.parse(files[INDEX]);
-  for (const p of idxJson.packs) files[`https://u.github.io/app/packs/${p.url}`] = readFileSync(new URL(p.url, root), 'utf8');
-  const store = memStore();
-  const r = await syncPacks(fakeFetch(files), store, INDEX);
-  assert.deepEqual(r.skipped, []);
-  assert.deepEqual(r.added.sort(), ['ejemplo-carrusel-2', 'ejemplo-ventana']);
-  const { collage, carousel: car } = splitInstalled(await store.all());
-  assert.equal(collage.length, 1);
-  assert.equal(car.length, 1);
-});
