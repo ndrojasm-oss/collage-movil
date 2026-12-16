@@ -56,3 +56,70 @@ test('computeCells con gap 20 deja 20 px entre celdas', () => {
   assert.equal(r[0].x, 0); assert.equal(r[0].y, 0);
   assert.equal(r[3].x + r[3].w, 1000); assert.equal(r[3].y + r[3].h, 800);
 });
+
+/* ---------- Endurecimiento (los packs no son de confianza) ---------- */
+const bad = (patch) => ({ ...base(), ...patch });
+
+test('validateStyle: id solo a-z, 0-9 y guiones, hasta 40', () => {
+  for (const id of ['', 'A', 'con espacio', 'a/b', '../x', 'x'.repeat(41), 5, 'ñ']) {
+    assert.equal(validateStyle(bad({ id })).ok, false, String(id));
+  }
+  assert.equal(validateStyle(bad({ id: 'ok-1' })).ok, true);
+  assert.equal(validateStyle(bad({ id: 'x'.repeat(40) })).ok, true);
+});
+
+test('validateStyle: name es texto de hasta 40 caracteres', () => {
+  assert.equal(validateStyle(bad({ name: 'x'.repeat(41) })).ok, false);
+  assert.equal(validateStyle(bad({ name: 'x'.repeat(40) })).ok, true);
+  assert.equal(validateStyle(bad({ name: 7 })).ok, false);
+});
+
+test('validateStyle: version entero positivo', () => {
+  for (const version of [0, -1, 1.5, NaN, Infinity, '1']) assert.equal(validateStyle(bad({ version })).ok, false, String(version));
+  assert.equal(validateStyle(bad({ version: 3 })).ok, true);
+});
+
+test('validateStyle: formats no vacío con 9:16, 4:5 o 1:1', () => {
+  for (const formats of [undefined, [], '1:1', ['16:9'], ['1:1', 3], [null]]) assert.equal(validateStyle(bad({ formats })).ok, false, JSON.stringify(formats));
+  assert.equal(validateStyle(bad({ formats: ['9:16', '4:5', '1:1'] })).ok, true);
+});
+
+test('validateStyle: background es un color hex CSS', () => {
+  for (const background of [undefined, 'red', 'url(x)', '#12', '#12345', '#GGG', '#1234567890', 5, 'expression(1)']) {
+    assert.equal(validateStyle(bad({ background })).ok, false, String(background));
+  }
+  for (const background of ['#111', '#1E1F22', '#1E1F22cc', '#abcd']) assert.equal(validateStyle(bad({ background })).ok, true, background);
+});
+
+test('validateStyle: celdas finitas, hasta 24 y rotate entre -45 y 45', () => {
+  for (const c of [{ x: 0, y: 0, w: Infinity, h: 1 }, { x: NaN, y: 0, w: 1, h: 1 }, { x: 0, y: 0, w: 0, h: 1 }]) {
+    assert.equal(validateStyle(bad({ cells: [c] })).ok, false);
+  }
+  const cell = (rotate) => ({ x: 0, y: 0, w: 0.5, h: 0.5, rotate });
+  assert.equal(validateStyle(bad({ cells: [cell(46)] })).ok, false);
+  assert.equal(validateStyle(bad({ cells: [cell(-46)] })).ok, false);
+  assert.equal(validateStyle(bad({ cells: [cell(NaN)] })).ok, false);
+  assert.equal(validateStyle(bad({ cells: [cell('3')] })).ok, false);
+  assert.equal(validateStyle(bad({ cells: [cell(45)] })).ok, true);
+  assert.equal(validateStyle(bad({ cells: [cell(-45)] })).ok, true);
+  const many = (n) => Array.from({ length: n }, () => ({ x: 0, y: 0, w: 0.1, h: 0.1 }));
+  assert.equal(validateStyle(bad({ cells: many(24) })).ok, true);
+  assert.equal(validateStyle(bad({ cells: many(25) })).ok, false);
+});
+
+test('validateStyle: decor, si existe, es un array', () => {
+  assert.equal(validateStyle(bad({ decor: {} })).ok, false);
+  assert.equal(validateStyle(bad({ decor: 'x' })).ok, false);
+  assert.equal(validateStyle(bad({ decor: [{ type: 'desconocido' }, 5, null] })).ok, true);
+  assert.equal(validateStyle(bad({ decor: [] })).ok, true);
+});
+
+test('computeCells tolera opts nulo, gap negativo o no numérico', () => {
+  const s = { cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] };
+  const plain = computeCells(s, 100, 100, { gap: 0 });
+  assert.deepEqual(computeCells(s, 100, 100, null), plain);
+  assert.deepEqual(computeCells(s, 100, 100, undefined), plain);
+  assert.deepEqual(computeCells(s, 100, 100, { gap: -20 }), plain);
+  assert.deepEqual(computeCells(s, 100, 100, { gap: NaN }), plain);
+  assert.deepEqual(computeCells(s, 100, 100, { gap: '9' }), plain);
+});

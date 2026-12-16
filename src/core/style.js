@@ -1,19 +1,32 @@
 const EPS = 1e-6;
 const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
 
+export const MAX_CELLS = 24;
+export const STYLE_FORMATS = ['9:16', '4:5', '1:1'];
+const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const ID = /^[a-z0-9-]{1,40}$/;
+
+// Los packs descargables no son de confianza: todo se comprueba antes de aceptar un estilo.
 export function validateStyle(style) {
   const errors = [];
   if (!style || typeof style !== 'object' || Array.isArray(style)) {
     return { ok: false, errors: ['el estilo debe ser un objeto'] };
   }
-  if (typeof style.id !== 'string' || !style.id) errors.push('falta id');
-  if (typeof style.name !== 'string' || !style.name) errors.push('falta name');
-  if (!isNum(style.version)) errors.push('falta version numérica');
+  if (typeof style.id !== 'string' || !ID.test(style.id)) errors.push('id inválido (a-z, 0-9 y guiones, hasta 40)');
+  if (typeof style.name !== 'string' || !style.name || style.name.length > 40) errors.push('name inválido (texto de 1 a 40 caracteres)');
+  if (!Number.isInteger(style.version) || style.version < 1) errors.push('version debe ser un entero positivo');
+  if (!Array.isArray(style.formats) || !style.formats.length || !style.formats.every((f) => STYLE_FORMATS.includes(f))) {
+    errors.push('formats debe tener al menos un formato entre 9:16, 4:5 y 1:1');
+  }
+  if (typeof style.background !== 'string' || !HEX.test(style.background)) errors.push('background debe ser un color hexadecimal');
   if ('slides' in style && !(Number.isInteger(style.slides) && style.slides >= 2 && style.slides <= 4)) {
     errors.push('slides debe ser un entero entre 2 y 4');
   }
+  if ('decor' in style && !Array.isArray(style.decor)) errors.push('decor debe ser una lista');
   if (!Array.isArray(style.cells) || style.cells.length < 1) {
     errors.push('se necesita al menos 1 celda');
+  } else if (style.cells.length > MAX_CELLS) {
+    errors.push(`máximo ${MAX_CELLS} celdas`);
   } else {
     style.cells.forEach((c, i) => {
       if (!c || typeof c !== 'object' || ![c.x, c.y, c.w, c.h].every(isNum)) {
@@ -24,6 +37,9 @@ export function validateStyle(style) {
       if (c.x < 0 || c.y < 0 || c.x + c.w > 1 + EPS || c.y + c.h > 1 + EPS) {
         errors.push(`celda ${i}: fuera de 0..1`);
       }
+      if ('rotate' in c && !(isNum(c.rotate) && c.rotate >= -45 && c.rotate <= 45)) {
+        errors.push(`celda ${i}: rotate debe estar entre -45 y 45`);
+      }
     });
   }
   return { ok: errors.length === 0, errors };
@@ -32,7 +48,8 @@ export function validateStyle(style) {
 // Convierte celdas relativas en rects en píxeles. El gap se resta por mitades
 // en cada borde interior (los que no tocan el borde del lienzo).
 export function computeCells(style, canvasW, canvasH, opts = {}) {
-  const half = (opts.gap || 0) / 2;
+  const gap = opts && isNum(opts.gap) ? Math.max(0, opts.gap) : 0;
+  const half = gap / 2;
   return style.cells.map((c) => {
     const l = c.x * canvasW, t = c.y * canvasH;
     const r = (c.x + c.w) * canvasW, b = (c.y + c.h) * canvasH;

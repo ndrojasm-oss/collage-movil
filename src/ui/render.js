@@ -114,7 +114,8 @@ function drawLayer(ctx, style, photos, opts, part) {
   ctx.restore();
 }
 
-export function renderCollage(ctx, style, photos, opts = {}) {
+export function renderCollage(ctx, style, photos, opts) {
+  opts = opts || {};
   const { id, intensity } = normalizeFilter(opts.filter);
   const css = filterCss(id, intensity);
   if (css === 'none') {
