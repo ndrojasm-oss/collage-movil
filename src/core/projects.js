@@ -46,6 +46,7 @@ export function serializeState(state) {
     filter: s.filter ? { id: s.filter.id, intensity: s.filter.intensity } : undefined,
     text: s.text ? { title: s.text.title, subtitle: s.text.subtitle } : undefined,
     fonts: s.fonts ? { ...s.fonts } : {},
+    backdropPhotoId: s.backdropPhotoId ?? null,
     caption: s.caption ? { enabled: !!s.caption.enabled, place: s.caption.place } : undefined,
     photos: (s.photos || []).map((p) => {
       const out = { id: p.id, width: p.width, height: p.height };
@@ -119,6 +120,7 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
   }
   for (const p of byId.values()) out.push(p); // fotos sin datos: se conservan al final
   state.photos = out;
+  state.backdropPhotoId = typeof d.backdropPhotoId === 'string' && out.some((p) => p.id === d.backdropPhotoId) ? d.backdropPhotoId : null;
   return state;
 }
 

@@ -264,3 +264,31 @@ test('el almacén sin IndexedDB o con apertura fallida rechaza y syncPacks no la
     assert.deepEqual(r.added, []);
   }
 });
+
+test('sanitizeStyle conserva fade, backdrop y radius por celda y descarta campos extra', () => {
+  const raw = style('fade-uno', 1, {
+    backdrop: { source: 'chosen', blur: 18, extra: 'x' },
+    cells: [
+      { x: 0, y: 0, w: 0.5, h: 1, fade: { side: 'left', size: 0.3, otro: 1 }, radius: 40, evil: true },
+      { x: 0.5, y: 0, w: 0.5, h: 1 },
+    ],
+  });
+  const out = sanitizeStyle(raw);
+  assert.deepEqual(out.backdrop, { source: 'chosen', blur: 18 });
+  assert.deepEqual(out.cells[0], { x: 0, y: 0, w: 0.5, h: 1, fade: { side: 'left', size: 0.3 }, radius: 40 });
+  assert.deepEqual(out.cells[1], { x: 0.5, y: 0, w: 0.5, h: 1 });
+  assert.ok(!('backdrop' in sanitizeStyle(style('sin-fondo'))));
+});
+
+test('un pack con fade o backdrop fuera de rango se descarta', async () => {
+  const files = { 'https://u.github.io/app/packs/packs.json': { packs: [{ url: 'a.json' }] },
+    'https://u.github.io/app/packs/a.json': { id: 'a', name: 'A', version: 1, styles: [
+      style('mal-fade', 1, { cells: [{ x: 0, y: 0, w: 1, h: 1, fade: { side: 'bottom', size: 5 } }] }),
+      style('mal-fondo', 1, { backdrop: { source: 'first', blur: 99 } }),
+      style('bien', 1, { backdrop: { source: 'first', blur: 10 } }),
+    ] } };
+  const store = memStore();
+  const res = await syncPacks(fakeFetch(files), store, INDEX);
+  assert.deepEqual(res.added, ['bien']);
+  assert.equal(res.skipped.length, 2);
+});

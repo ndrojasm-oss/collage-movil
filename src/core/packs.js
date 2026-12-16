@@ -29,10 +29,13 @@ export function sanitizeStyle(s) {
     cells: s.cells.map((c) => {
       const cell = { x: c.x, y: c.y, w: c.w, h: c.h };
       if ('rotate' in c) cell.rotate = c.rotate;
+      if ('radius' in c) cell.radius = c.radius;
+      if (c.fade) cell.fade = { side: c.fade.side, size: c.fade.size };
       return cell;
     }),
   };
   if ('slides' in s) out.slides = s.slides;
+  if (s.backdrop) out.backdrop = { source: s.backdrop.source, blur: s.backdrop.blur };
   if (Array.isArray(s.decor)) {
     // Solo objetos simples; el renderizador ignora lo desconocido. JSON ida y vuelta: sin prototipos ni funciones.
     out.decor = s.decor.filter(isObj).slice(0, MAX_DECOR).map((d) => JSON.parse(JSON.stringify(d)))

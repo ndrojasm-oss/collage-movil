@@ -317,3 +317,77 @@ test('setFont fija la letra por ranura; "" o id desconocido la quitan o se ignor
   assert.equal(setFont(s1, 'title', 'inventada'), s1);
   assert.equal(setFont(s1, 'caption', 'caveat'), s1);
 });
+
+// ---- Estilos v2, tarea 2: foto de fondo ----
+import { setBackdropPhoto, splitBackdrop } from '../src/ui/steps.js';
+
+const bdStyle = (source) => ({
+  id: 'bd', name: 'bd', version: 1, formats: ['9:16'], background: '#222', backdrop: { source, blur: 10 },
+  cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }],
+});
+const withStyle = (source, ids) => ({
+  state: addPhotos({ ...createState(BUILTIN_STYLES), styleId: 'bd' }, ids.map(ph)),
+  styles: [...BUILTIN_STYLES, bdStyle(source)],
+});
+
+test('setBackdropPhoto guarda el id, admite null y ignora ids que no son de ninguna foto', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b')]);
+  assert.equal(s.backdropPhotoId, null);
+  s = setBackdropPhoto(s, 'b');
+  assert.equal(s.backdropPhotoId, 'b');
+  assert.equal(setBackdropPhoto(s, 'zzz'), s);
+  assert.equal(setBackdropPhoto(s, null).backdropPhotoId, null);
+});
+
+test('quitar la foto de fondo elegida deja backdropPhotoId en null', () => {
+  let s = setBackdropPhoto(addPhotos(createState(BUILTIN_STYLES), [ph('a'), ph('b')]), 'b');
+  assert.equal(removePhoto(s, 'a').backdropPhotoId, 'b');
+  assert.equal(removePhoto(s, 'b').backdropPhotoId, null);
+  assert.equal(takePhoto(s, 'b').state.backdropPhotoId, null);
+});
+
+test('splitBackdrop: sin backdrop todo va a las celdas', () => {
+  const photos = ['a', 'b', 'c'].map(ph);
+  const r = splitBackdrop({ cells: [{}, {}] }, photos, null);
+  assert.equal(r.backdrop, null);
+  assert.deepEqual(r.indices, [0, 1, 2]);
+});
+
+test("splitBackdrop 'first': la primera foto es el fondo y también está en la celda 0", () => {
+  const photos = ['a', 'b', 'c'].map(ph);
+  const r = splitBackdrop(bdStyle('first'), photos, 'c'); // el id elegido no cuenta con 'first'
+  assert.equal(r.backdrop.id, 'a');
+  assert.deepEqual(r.cells.map((p) => p.id), ['a', 'b', 'c']);
+  assert.deepEqual(r.indices, [0, 1, 2]);
+});
+
+test("splitBackdrop 'chosen': la foto elegida NO ocupa celda; sin elegir, la primera", () => {
+  const photos = ['a', 'b', 'c'].map(ph);
+  const r = splitBackdrop(bdStyle('chosen'), photos, 'b');
+  assert.equal(r.backdrop.id, 'b');
+  assert.deepEqual(r.cells.map((p) => p.id), ['a', 'c']);
+  assert.deepEqual(r.indices, [0, 2]);
+  const d = splitBackdrop(bdStyle('chosen'), photos, null);
+  assert.equal(d.backdrop.id, 'a');
+  assert.deepEqual(d.cells.map((p) => p.id), ['b', 'c']);
+  const stale = splitBackdrop(bdStyle('chosen'), photos, 'borrada');
+  assert.equal(stale.backdrop.id, 'a');
+  const none = splitBackdrop(bdStyle('chosen'), [], null);
+  assert.equal(none.backdrop, null);
+  assert.deepEqual(none.cells, []);
+});
+
+test('la foto de fondo cuenta como usada: no sale en "fuera"', () => {
+  // 4 fotos, 2 celdas, 'chosen' = d (la última): caben a y b; solo c queda fuera
+  let { state, styles } = withStyle('chosen', ['a', 'b', 'c', 'd']);
+  state = setBackdropPhoto(state, 'd');
+  assert.deepEqual(leftOutPhotos(state, styles).map((p) => p.id), ['c']);
+  assert.deepEqual(leftOutIndices(state, styles), [3]);
+  // 3 fotos, 2 celdas, elegida = a: b y c caben, nada queda fuera
+  ({ state, styles } = withStyle('chosen', ['a', 'b', 'c']));
+  state = setBackdropPhoto(state, 'a');
+  assert.deepEqual(leftOutIndices(state, styles), []);
+  // con 'first' la foto fondo ya está en la celda 0: solo cuenta la regla normal
+  ({ state, styles } = withStyle('first', ['a', 'b', 'c']));
+  assert.deepEqual(leftOutIndices(state, styles), [3]);
+});

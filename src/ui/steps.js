@@ -23,6 +23,7 @@ export function createState(styles = BUILTIN_STYLES) {
     slides: 3,       // láminas del carrusel (2, 3 o 4)
     saved: null,     // estilo y formato del collage mientras se usa el carrusel
     photos: [],
+    backdropPhotoId: null, // foto de fondo elegida (estilos con backdrop 'chosen'); null = la primera
     styleId: first ? first.id : null,
     format: '9:16',
     gap: 12,
@@ -64,7 +65,34 @@ export function addPhotos(state, photos) {
 }
 
 export function removePhoto(state, id) {
-  return { ...state, photos: state.photos.filter((p) => p.id !== id) };
+  const next = { ...state, photos: state.photos.filter((p) => p.id !== id) };
+  if (state.backdropPhotoId === id) next.backdropPhotoId = null;
+  return next;
+}
+
+// Foto de fondo de los estilos con backdrop 'chosen'. Un id que no es de ninguna foto no cambia nada.
+export function setBackdropPhoto(state, id) {
+  if (id == null) return { ...state, backdropPhotoId: null };
+  if (!state.photos.some((p) => p.id === id)) return state;
+  return { ...state, backdropPhotoId: id };
+}
+
+// Reparto de fotos con la foto de fondo del estilo. Devuelve:
+//   cells:    fotos de las celdas, en orden (celda i = cells[i])
+//   indices:  posición en `photos` de cada una de esas fotos
+//   backdrop: foto de fondo (o null)
+// 'first': el fondo es la primera foto y TAMBIÉN está en la celda 0 (marco sobre su copia difuminada).
+// 'chosen': el fondo es la elegida (o la primera si no hay o ya no existe) y NO ocupa celda.
+export function splitBackdrop(style, photos, chosenId) {
+  const list = Array.isArray(photos) ? photos : [];
+  const all = list.map((_, i) => i);
+  const b = style && style.backdrop;
+  if (!b || !list.length) return { cells: list.slice(), indices: all, backdrop: null };
+  if (b.source !== 'chosen') return { cells: list.slice(), indices: all, backdrop: list[0] };
+  let at = chosenId == null ? -1 : list.findIndex((p) => p.id === chosenId);
+  if (at < 0) at = 0;
+  const indices = all.filter((i) => i !== at);
+  return { cells: indices.map((i) => list[i]), indices, backdrop: list[at] };
 }
 
 export function stylesForFormat(styles, format) {
@@ -166,10 +194,13 @@ export function formatSize(format, longSide = 1080) {
 
 // Fotos que no caben en las celdas del estilo (se avisa, nunca es error).
 export function leftOutPhotos(state, styles = BUILTIN_STYLES) {
-  const all = styles;
-  const style = all.find((s) => s.id === state.styleId);
+  return leftOutOrder(state, styles).map((i) => state.photos[i]);
+}
+// Posiciones (base 0) de state.photos que no caben en las celdas; la foto de fondo elegida cuenta como usada.
+function leftOutOrder(state, styles) {
+  const style = styles.find((s) => s.id === state.styleId);
   if (!style) return [];
-  return state.photos.slice(style.cells.length);
+  return splitBackdrop(style, state.photos, state.backdropPhotoId).indices.slice(style.cells.length);
 }
 
 // Quita una foto y la devuelve, para que quien llama libere su bitmap.
@@ -180,9 +211,7 @@ export function takePhoto(state, id) {
 
 // Números (base 1) de las fotos que no caben en el estilo actual.
 export function leftOutIndices(state, styles = BUILTIN_STYLES) {
-  const n = leftOutPhotos(state, styles).length;
-  const first = state.photos.length - n;
-  return Array.from({ length: n }, (_, i) => first + i + 1);
+  return leftOutOrder(state, styles).map((i) => i + 1);
 }
 
 export function leftOutMessage(indices) {
@@ -224,7 +253,12 @@ export function setCaption(state, patch) {
 export function captionText(state, styles = ALL_STYLES) {
   if (!state.caption || !state.caption.enabled) return '';
   const style = styles.find((s) => s.id === state.styleId);
-  const used = style ? state.photos.slice(0, style.cells.length) : state.photos;
+  let used = state.photos;
+  if (style) {
+    const sp = splitBackdrop(style, state.photos, state.backdropPhotoId);
+    used = sp.cells.slice(0, style.cells.length);
+    if (sp.backdrop && !used.includes(sp.backdrop)) used = [...used, sp.backdrop];
+  }
   return formatCaption(used.map((p) => p.date), state.caption.place);
 }
 

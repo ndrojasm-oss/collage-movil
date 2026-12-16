@@ -123,3 +123,52 @@ test('computeCells tolera opts nulo, gap negativo o no numérico', () => {
   assert.deepEqual(computeCells(s, 100, 100, { gap: NaN }), plain);
   assert.deepEqual(computeCells(s, 100, 100, { gap: '9' }), plain);
 });
+
+// ---- Estilos v2, tarea 2: fade, backdrop y radius por celda ----
+test('validateStyle acepta fade, backdrop y radius por celda válidos', () => {
+  const s = base();
+  s.cells = [{ x: 0, y: 0, w: 1, h: 1, fade: { side: 'bottom', size: 0.4 }, radius: 24 }];
+  s.backdrop = { source: 'chosen', blur: 20 };
+  assert.deepEqual(validateStyle(s), { ok: true, errors: [] });
+  for (const side of ['top', 'left', 'right']) {
+    s.cells = [{ x: 0, y: 0, w: 1, h: 1, fade: { side, size: 0.05 } }];
+    assert.equal(validateStyle(s).ok, true, side);
+  }
+  s.backdrop = { source: 'first', blur: 0 };
+  assert.equal(validateStyle(s).ok, true);
+});
+
+test('validateStyle rechaza fade con side o size fuera de rango', () => {
+  const bad = [
+    { side: 'diagonal', size: 0.3 }, { side: 'bottom', size: 0.04 }, { side: 'bottom', size: 0.81 },
+    { side: 'bottom', size: '0.3' }, { side: 'bottom' }, { size: 0.3 }, 'bottom', null, [],
+  ];
+  for (const fade of bad) {
+    const s = base();
+    s.cells = [{ x: 0, y: 0, w: 1, h: 1, fade }];
+    assert.equal(validateStyle(s).ok, false, JSON.stringify(fade));
+  }
+});
+
+test('validateStyle rechaza backdrop con source o blur inválidos', () => {
+  const bad = [
+    { source: 'otra', blur: 10 }, { source: 'first', blur: -1 }, { source: 'first', blur: 41 },
+    { source: 'first', blur: 'x' }, { blur: 10 }, 'first', null, [],
+  ];
+  for (const backdrop of bad) {
+    const s = base();
+    s.backdrop = backdrop;
+    assert.equal(validateStyle(s).ok, false, JSON.stringify(backdrop));
+  }
+});
+
+test('validateStyle valida el radius por celda (0..200)', () => {
+  for (const r of [0, 12.5, 200]) {
+    const s = base(); s.cells = [{ x: 0, y: 0, w: 1, h: 1, radius: r }];
+    assert.equal(validateStyle(s).ok, true, String(r));
+  }
+  for (const r of [-1, 201, '10', NaN, null]) {
+    const s = base(); s.cells = [{ x: 0, y: 0, w: 1, h: 1, radius: r }];
+    assert.equal(validateStyle(s).ok, false, String(r));
+  }
+});

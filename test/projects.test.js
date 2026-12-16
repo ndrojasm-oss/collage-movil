@@ -490,3 +490,18 @@ test('serializeState/restoreState conservan fonts y un proyecto antiguo sin font
   assert.deepEqual(restoreState({ ...data, fonts: { title: 'comic', subtitle: 7, caption: 'caveat' } }, []).fonts, {});
   assert.deepEqual(restoreState({ ...data, fonts: 'x' }, []).fonts, {});
 });
+
+test('projects conserva backdropPhotoId; proyectos viejos o con id desconocido dan null', () => {
+  let s = createState(BUILTIN_STYLES);
+  s = { ...s, photos: [ph('a'), ph('b')], backdropPhotoId: 'b' };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.equal(data.backdropPhotoId, 'b');
+  assert.equal(restoreState(data, [ph('a'), ph('b')]).backdropPhotoId, 'b');
+  // id que no está entre las fotos restauradas
+  assert.equal(restoreState(data, [ph('a')]).backdropPhotoId, null);
+  assert.equal(restoreState({ ...data, backdropPhotoId: 7 }, [ph('a'), ph('b')]).backdropPhotoId, null);
+  // proyecto guardado antes de existir el campo
+  const old = { ...data }; delete old.backdropPhotoId;
+  assert.equal(restoreState(old, [ph('a'), ph('b')]).backdropPhotoId, null);
+  assert.equal(serializeState(createState(BUILTIN_STYLES)).backdropPhotoId, null);
+});
