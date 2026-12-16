@@ -213,7 +213,7 @@ test('exportAndSave siempre descarga y nunca abre la hoja de compartir', async (
 
 /* ---------- Marcos ---------- */
 import { frameLayout } from '../src/core/frames.js';
-import { renderFramed, paintFramedStrip, exportCarousel } from '../src/ui/export.js';
+import { renderFramed, paintFramedStrip, exportCarousel, carouselStripSize } from '../src/ui/export.js';
 
 // Lienzos falsos que anotan lo que se dibuja y se libera.
 function fakeCanvases() {
@@ -262,19 +262,38 @@ test('renderFramed libera los lienzos si el dibujo falla', () => {
 
 test('cada lámina del carrusel lleva su marco y mantiene 1080x1350', async () => {
   const { made, createCanvas } = fakeCanvases();
-  const strip = { width: 3240, height: 1350, getContext: () => ({}) };
+  const { inner } = frameLayout('galeria', 1080, 1350);
+  const size = carouselStripSize(3, 'galeria');
+  assert.deepEqual(size, { w: 3 * inner.w, h: inner.h });
+  const strip = { width: size.w, height: size.h, getContext: () => ({}) };
   const blobs = await exportCarousel(strip, 3, 'a.png', { createCanvas }, { frame: 'galeria' });
   assert.equal(blobs.length, 3);
   assert.deepEqual(blobs.map((b) => [b.w, b.h]), Array(3).fill([1080, 1350]));
-  const { inner } = frameLayout('galeria', 1080, 1350);
   const framed = made.filter((c) => c.rects.length);
   assert.equal(framed.length, 3);
   for (const [i, c] of framed.entries()) {
-    const d = c.draws[0];
-    assert.deepEqual(d.slice(1, 5), [0, 0, 1080, 1350]);
-    assert.deepEqual(d.slice(5), [inner.x, inner.y, inner.w, inner.h], `lámina ${i + 1} escala su trozo al interior`);
+    assert.deepEqual(c.draws[0].slice(1), [i * inner.w, 0, inner.w, inner.h, inner.x, inner.y, inner.w, inner.h], `lámina ${i + 1}`);
   }
   assert.ok(made.every((c) => c.width === 0), 'todo se libera');
+});
+
+test('carouselStripSize sin marco es la franja de siempre', () => {
+  assert.deepEqual(carouselStripSize(3, 'none'), { w: 3240, h: 1350 });
+});
+
+test('el marco nunca estira: cada drawImage con origen y destino conserva la proporción', async () => {
+  for (const id of ['none', 'galeria', 'negro', 'madera']) {
+    const f = fakeCanvases();
+    const size = carouselStripSize(3, id);
+    await exportCarousel({ width: size.w, height: size.h, getContext: () => ({}) }, 3, 'a.png', { createCanvas: f.createCanvas }, { frame: id });
+    const f2 = fakeCanvases();
+    const target = f2.createCanvas(603, 400);
+    paintFramedStrip(target, id, 3, () => {}, { createCanvas: f2.createCanvas });
+    for (const d of [...f.made, ...f2.made].flatMap((c) => c.draws).filter((x) => x.length === 9)) {
+      assert.equal(d[3], d[7], `${id}: ancho origen = destino`);
+      assert.equal(d[4], d[8], `${id}: alto origen = destino`);
+    }
+  }
 });
 
 test('carrusel sin marco sigue cortando igual que antes', async () => {
@@ -285,12 +304,14 @@ test('carrusel sin marco sigue cortando igual que antes', async () => {
   assert.ok(made.every((c) => c.rects.length === 0));
 });
 
-test('paintFramedStrip enmarca cada lámina de la vista previa', () => {
+test('paintFramedStrip enmarca cada lámina de la vista previa y pinta la franja al tamaño del interior', () => {
   const { made, createCanvas } = fakeCanvases();
   const target = createCanvas(300, 200);
-  paintFramedStrip(target, 'negro', 2, () => {}, { createCanvas });
-  const inner0 = frameLayout('negro', 150, 200).inner;
+  let tmpSize = null;
+  paintFramedStrip(target, 'negro', 2, (c) => { tmpSize = [c.width, c.height]; }, { createCanvas });
+  const inner = frameLayout('negro', 150, 200).inner;
+  assert.deepEqual(tmpSize, [2 * inner.w, inner.h]);
   const sc = target.draws.filter((d) => d.length === 9);
   assert.equal(sc.length, 2);
-  assert.deepEqual(sc[1].slice(1), [150, 0, 150, 200, 150 + inner0.x, inner0.y, inner0.w, inner0.h]);
+  assert.deepEqual(sc[1].slice(1), [inner.w, 0, inner.w, inner.h, 150 + inner.x, inner.y, inner.w, inner.h]);
 });
