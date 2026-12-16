@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPhoto, downscaleSize, PHOTO_LOAD_SIDE } from '../src/core/photos.js';
+import { loadPhoto, downscaleSize, PHOTO_LOAD_SIDE, runShrinkPass, shouldReschedule } from '../src/core/photos.js';
 
 const original = globalThis.createImageBitmap;
 afterEach(() => { globalThis.createImageBitmap = original; });
@@ -165,8 +165,6 @@ test('decodeStored: sin tamaño decodifica tal cual; con tamaño reduce y cierra
   assert.equal(c.width, 2048, 'nunca amplía');
 });
 
-import { runShrinkPass } from '../src/core/photos.js';
-
 test('runShrinkPass: una foto que siempre falla se anota, no se repite y las demás se reducen', async () => {
   let plan = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
   const failed = new Set();
@@ -189,8 +187,32 @@ test('runShrinkPass: una foto que siempre falla se anota, no se repite y las dem
 
 test('runShrinkPass: skip no es fallo y cancelled detiene la pasada', async () => {
   const failed = new Set();
-  let n = 0;
-  const r = await runShrinkPass({ getPlan: () => [{ id: 'x' }, { id: 'y' }], failed, shrinkOne: async () => 'skip', cancelled: () => n++ > 0 });
+  let calls = 0, checks = 0;
+  const r = await runShrinkPass({
+    getPlan: () => [{ id: 'x' }, { id: 'y' }], failed,
+    shrinkOne: async () => { calls++; return 'skip'; },
+    cancelled: () => checks++ > 0,
+  });
   assert.equal(r, 0);
+  assert.equal(calls, 1); // la segunda vuelta se cancela antes de intentar 'y'
   assert.equal(failed.size, 0);
+});
+
+test('runShrinkPass: shrinkOne devuelve failed (sin lanzar) y se anota igual', async () => {
+  const failed = new Set();
+  const calls = [];
+  const r = await runShrinkPass({
+    getPlan: () => [{ id: 'x' }, { id: 'y' }], failed,
+    shrinkOne: async (it) => { calls.push(it.id); return it.id === 'x' ? 'failed' : 'ok'; },
+  });
+  assert.equal(r, 1);
+  assert.deepEqual(calls, ['x', 'y']);
+  assert.deepEqual([...failed], ['x']);
+});
+
+test('shouldReschedule: avanza o se canceló sí; sin progreso ni cancelación no', () => {
+  assert.equal(shouldReschedule({ done: 2, cancelled: false }), true);
+  assert.equal(shouldReschedule({ done: 0, cancelled: true }), true);
+  assert.equal(shouldReschedule({ done: 0, cancelled: false }), false);
+  assert.equal(shouldReschedule(), false);
 });

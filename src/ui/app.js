@@ -2,7 +2,7 @@
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
-import { loadPhoto, downscaleSize, photoLoadSide, mapShrinkPlan, runShrinkPass, shrinkBitmap, storedPhotoSide, decodeStored } from '../core/photos.js';
+import { loadPhoto, downscaleSize, photoLoadSide, mapShrinkPlan, runShrinkPass, shouldReschedule, shrinkBitmap, storedPhotoSide, decodeStored } from '../core/photos.js';
 import { layoutCells, isShapeStyle, styleCapacity, pieceCount } from '../core/mosaic.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
@@ -453,8 +453,8 @@ const shrinkPending = () => mapShrinkPlan(true, state.photos).filter((x) => !shr
 function shrinkForMapSoon() {
   if (shrinking || !mapStyle() || !shrinkPending().length) return;
   // Solo se reprograma si la pasada avanzó: así un fallo persistente no la repite sin fin.
-  shrinking = shrinkForMap().catch(() => 0).finally(() => { shrinking = null; });
-  shrinking.then((done) => { if (done) shrinkForMapSoon(); });
+  shrinking = shrinkForMap().catch(() => ({ done: 0, cancelled: false })).finally(() => { shrinking = null; });
+  shrinking.then((r) => { if (shouldReschedule(r)) shrinkForMapSoon(); });
 }
 async function shrinkForMap() {
   const token = workToken;
@@ -480,7 +480,7 @@ async function shrinkForMap() {
   await runShrinkPass({ getPlan: shrinkPending, failed: shrinkFailed, shrinkOne, cancelled });
   if (told) notify('Fotos listas para el mapa');
   if (token === workToken && state.step === 3) schedulePreview();
-  return done;
+  return { done, cancelled: token !== workToken };
 }
 
 /* ---------- Navegación ---------- */
@@ -1049,7 +1049,7 @@ function mapGroup() {
   if (!mapStyle()) return null;
   const g = el('div', { class: 'group map-group' }, '<div class="lbl">Mapa</div>');
   const btn = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-shuffle' }, 'Mezclar');
-  btn.addEventListener('click', () => { state = shufflePhotos(state, Math.random, allStyles()); schedulePreview(); });
+  btn.addEventListener('click', () => { state = shufflePhotos(state, Math.random, allStyles()); shrinkForMapSoon(); schedulePreview(); });
   g.append(btn, el('p', { class: 'note', id: 'featured-msg', role: 'status', 'aria-live': 'polite' }, featuredNote()));
   return g;
 }

@@ -70,6 +70,11 @@ export async function runShrinkPass({ getPlan, failed, shrinkOne, cancelled = ()
   return done;
 }
 
+/** ¿Hay que programar otra pasada? Sí si avanzó o si se canceló (cambio de proyecto: el nuevo trabajo aún está sin reducir). */
+export function shouldReschedule({ done = 0, cancelled = false } = {}) {
+  return done > 0 || cancelled === true;
+}
+
 /** Lado con el que decodificar la foto `index` de un proyecto guardado de `count` fotos; null = tal cual. */
 export function storedPhotoSide(isMap, count, index) {
   if (!isMap && !(count > MAX_CELLS)) return null;
