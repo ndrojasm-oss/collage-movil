@@ -193,3 +193,9 @@ input[type="range"]:disabled { opacity: 0.35; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 24px); transform: translate(-50%, 12px); width: min(calc(100vw - 32px), 528px); padding: 12px 14px; border-radius: var(--r-m); background: var(--grafito-3); border: 1px solid var(--linea); color: var(--hueso); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20; }
 .toast.is-error { border-color: rgba(200, 100, 60, 0.6); background: #2A2220; }
 .toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+/* Corte inteligente */
+.smart-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.smart-row .btn { flex: 1 1 140px; min-height: 48px; }
+.smart-row [hidden] { display: none; }
+.smartcrop .note { margin-top: 8px; }

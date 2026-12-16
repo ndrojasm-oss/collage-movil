@@ -27,7 +27,9 @@ import {
   formatSize, leftOutIndices, leftOutMessage, setFilter,
   ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
+  applySmartCrop, undoSmartCrop,
 } from './steps.js';
+import { detectFocus } from './faces.js';
 
 const STYLES = ALL_STYLES; // búsqueda por id; las listas de collage usan BUILTIN_STYLES
 const REF_WIDTH = 1080; // gap y esquinas se expresan sobre un lienzo de 1080 px de ancho
@@ -624,6 +626,50 @@ function filterRow() {
   scheduleTiles();
   return g;
 }
+// Corte inteligente: botón opcional (nunca automático). Detecta el foco de cada foto en el
+// móvil y encuadra su celda sobre él; "Deshacer" devuelve las vistas anteriores.
+function smartCropCells() {
+  const { width, height } = formatSize(canvasFormat(), 1000);
+  const k = width / refWidth();
+  return computeCells(styleById(state.styleId), width, height, { gap: state.gap * k });
+}
+function smartCropGroup() {
+  const g = el('div', { class: 'group smartcrop' }, '<div class="lbl">Encuadre</div>');
+  const row = el('div', { class: 'smart-row' });
+  const go = el('button', { type: 'button', class: 'btn btn-quiet', id: 'btn-smartcrop' }, 'Corte inteligente');
+  const undo = el('button', { type: 'button', class: 'btn btn-ghost', id: 'btn-smartcrop-undo' }, 'Deshacer');
+  undo.hidden = !state.smartCropUndo;
+  const msg = el('p', { class: 'note', id: 'smartcrop-msg', role: 'status', 'aria-live': 'polite' },
+    'Centra cada foto en las personas, o en lo más llamativo si no hay caras. Todo ocurre en tu móvil.');
+  go.addEventListener('click', async () => {
+    go.disabled = true; undo.disabled = true;
+    msg.textContent = 'Buscando a las personas...';
+    const snapshot = state.photos.slice(0, styleById(state.styleId).cells.length);
+    const found = new Map();
+    for (const p of snapshot) found.set(p.id, p.bitmap ? await detectFocus(p.bitmap) : null);
+    const foci = state.photos.map((p) => found.get(p.id) || null);
+    const before = state;
+    state = applySmartCrop(state, foci, smartCropCells());
+    go.disabled = false; undo.disabled = false;
+    if (state === before) {
+      msg.textContent = 'No encontré a nadie claro; dejé el encuadre como estaba';
+      return;
+    }
+    undo.hidden = false;
+    const n = state.smartCropUndo.length;
+    msg.textContent = n === 1 ? 'Encuadré 1 foto.' : `Encuadré ${n} fotos.`;
+    schedulePreview();
+  });
+  undo.addEventListener('click', () => {
+    state = undoSmartCrop(state);
+    undo.hidden = true;
+    msg.textContent = 'Encuadre anterior restaurado.';
+    schedulePreview();
+  });
+  row.append(go, undo);
+  g.append(row, msg);
+  return g;
+}
 function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
@@ -633,6 +679,7 @@ function stepAjustes() {
   wrap.append(c);
   stage.append(wrap);
   if (isCarousel()) stage.append(el('p', { class: 'note strip-note' }, 'Vista de toda la franja. Las líneas de corte y los números solo se ven aquí.'));
+  stage.append(smartCropGroup());
   stage.append(slider('Espacio entre fotos', 'gap', 0, 40, 'px'));
   stage.append(slider('Esquinas', 'radius', 0, 48, 'px'));
   stage.append(paletteGroup());

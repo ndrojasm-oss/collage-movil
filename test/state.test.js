@@ -254,3 +254,31 @@ test('captionText con fotos sin fecha solo muestra el lugar y setCaption ignora 
   s = setCaption(s, { enabled: 'sí', place: 42 });
   assert.deepEqual(s.caption, { enabled: true, place: '' });
 });
+
+test('applySmartCrop cambia solo las vistas y se puede deshacer', async () => {
+  const { applySmartCrop, undoSmartCrop } = await import('../src/ui/steps.js');
+  const orig = { id: 'a', width: 4000, height: 3000, view: { zoom: 1.5, panX: 0.2, panY: 0 } };
+  let s = addPhotos(createState(BUILTIN_STYLES), [orig, { id: 'b', width: 4000, height: 3000 }, { id: 'c', width: 100, height: 100 }]);
+  const cells = [{ w: 400, h: 600 }, { w: 400, h: 600 }, { w: 400, h: 600 }];
+  const foci = [{ x: 0.02, y: 0.4, w: 0.1, h: 0.15 }, null, { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }];
+  const r = applySmartCrop(s, foci, cells);
+  assert.equal(r.photos.length, 3);
+  assert.deepEqual(r.photos.map((p) => p.id), ['a', 'b', 'c']);
+  assert.notDeepEqual(r.photos[0].view, orig.view);
+  assert.equal(r.photos[1].view, undefined);
+  assert.ok(r.photos[2].view);
+  assert.equal(r.styleId, s.styleId);
+  assert.equal(r.gap, s.gap);
+  assert.ok(r.smartCropUndo);
+  const u = undoSmartCrop(r);
+  assert.deepEqual(u.photos[0].view, orig.view);
+  assert.equal(u.photos[1].view, undefined);
+  assert.equal(u.photos[2].view, undefined);
+  assert.equal(u.smartCropUndo, null);
+  // sin ningún foco: sin cambios y sin deshacer
+  const none = applySmartCrop(s, [null, null, null], cells);
+  assert.equal(none.smartCropUndo ?? null, null);
+  assert.deepEqual(none.photos, s.photos);
+  // fuera de celdas no se toca
+  assert.equal(applySmartCrop(s, foci, cells.slice(0, 1)).photos[2].view, undefined);
+});

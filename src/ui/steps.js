@@ -4,6 +4,7 @@ import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
 import { formatCaption } from '../core/exifdate.js';
+import { focusToView } from '../core/smartcrop.js';
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
@@ -212,4 +213,33 @@ export function captionText(state, styles = ALL_STYLES) {
   const style = styles.find((s) => s.id === state.styleId);
   const used = style ? state.photos.slice(0, style.cells.length) : state.photos;
   return formatCaption(used.map((p) => p.date), state.caption.place);
+}
+
+// Corte inteligente (opcional): foci[i] es el foco de la foto i y cells[i] el tamaño de su celda.
+// Solo cambia la vista de las fotos con foco y celda. Las vistas previas quedan en
+// smartCropUndo (solo en memoria; serializeState no la guarda). Sin cambios: estado igual.
+export function applySmartCrop(state, foci, cells) {
+  const previous = [];
+  const photos = state.photos.map((p, i) => {
+    const focus = foci && foci[i];
+    const cell = cells && cells[i];
+    if (!focus || !cell) return p;
+    previous.push({ id: p.id, view: p.view });
+    return { ...p, view: focusToView(focus, p.width, p.height, cell) };
+  });
+  if (!previous.length) return state;
+  return { ...state, photos, smartCropUndo: previous };
+}
+
+export function undoSmartCrop(state) {
+  const prev = state.smartCropUndo;
+  if (!prev) return state;
+  const byId = new Map(prev.map((e) => [e.id, e.view]));
+  const photos = state.photos.map((p) => {
+    if (!byId.has(p.id)) return p;
+    const { view, ...rest } = p;
+    const old = byId.get(p.id);
+    return old ? { ...rest, view: old } : rest;
+  });
+  return { ...state, photos, smartCropUndo: null };
 }
