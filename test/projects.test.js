@@ -565,3 +565,14 @@ test('decodeProjectOverlays salta el sello que no se decodifica y lo cuenta', as
   const none = await decodeProjectOverlays(undefined, decode);
   assert.deepEqual(none, { overlays: [], failed: 0 });
 });
+
+test('projects conserva exportFrame y un proyecto antiguo abre sin marco', () => {
+  const s = { ...createState(BUILTIN_STYLES), exportFrame: 'madera' };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.equal(data.exportFrame, 'madera');
+  assert.equal(restoreState(data, []).exportFrame, 'madera');
+  const old = { ...data }; delete old.exportFrame;
+  assert.equal(restoreState(old, []).exportFrame, 'none');
+  assert.equal(restoreState({ ...data, exportFrame: 'dorado' }, []).exportFrame, 'none');
+  assert.equal(restoreState({ ...data, exportFrame: 7 }, []).exportFrame, 'none');
+});

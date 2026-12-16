@@ -391,3 +391,14 @@ test('la foto de fondo cuenta como usada: no sale en "fuera"', () => {
   ({ state, styles } = withStyle('first', ['a', 'b', 'c']));
   assert.deepEqual(leftOutIndices(state, styles), [3]);
 });
+
+test('exportFrame: por defecto none, setExportFrame ignora ids desconocidos', async () => {
+  const { setExportFrame } = await import('../src/ui/steps.js');
+  let s = createState(BUILTIN_STYLES);
+  assert.equal(s.exportFrame, 'none');
+  s = setExportFrame(s, 'galeria');
+  assert.equal(s.exportFrame, 'galeria');
+  assert.equal(setExportFrame(s, 'dorado'), s);
+  assert.equal(setExportFrame(s, undefined), s);
+  assert.equal(setExportFrame(s, 'none').exportFrame, 'none');
+});

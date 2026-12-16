@@ -210,3 +210,87 @@ test('exportAndSave siempre descarga y nunca abre la hoja de compartir', async (
   assert.equal(canShareCalls, 0);
   assert.deepEqual(log.clicks, [{ href: 'blob:fake', download: 'a.png' }]);
 });
+
+/* ---------- Marcos ---------- */
+import { frameLayout } from '../src/core/frames.js';
+import { renderFramed, paintFramedStrip, exportCarousel } from '../src/ui/export.js';
+
+// Lienzos falsos que anotan lo que se dibuja y se libera.
+function fakeCanvases() {
+  const made = [];
+  const createCanvas = (w, h) => {
+    const c = { width: w, height: h, rects: [], draws: [], toBlob: (cb, type) => cb({ type, w: c.width, h: c.height, id: made.indexOf(c) }) };
+    const ctx = {
+      fillStyle: '',
+      fillRect: (x, y, rw, rh) => c.rects.push([x, y, rw, rh, ctx.fillStyle]),
+      drawImage: (...a) => c.draws.push(a),
+      save() {}, restore() {}, translate() {},
+    };
+    c.getContext = () => ctx;
+    made.push(c);
+    return c;
+  };
+  return { made, createCanvas };
+}
+
+test('exportar con marco mantiene el tamaño del PNG', () => {
+  const { made, createCanvas } = fakeCanvases();
+  let innerSize = null;
+  const out = renderFramed('galeria', 1728, 2160, (c) => { innerSize = [c.width, c.height]; }, { createCanvas });
+  assert.equal(out.width, 1728);
+  assert.equal(out.height, 2160);
+  const { inner } = frameLayout('galeria', 1728, 2160);
+  assert.deepEqual(innerSize, [inner.w, inner.h], 'el collage se dibuja a tamaño del interior');
+  assert.deepEqual(out.draws[0].slice(1), [inner.x, inner.y], 'y se copia dentro del marco');
+  assert.equal(made[1].width, 0, 'el lienzo intermedio se libera');
+  assert.ok(out.rects.length >= 2, 'se dibujan las capas del marco');
+});
+
+test('renderFramed sin marco pinta directo en un lienzo del tamaño pedido', () => {
+  const { made, createCanvas } = fakeCanvases();
+  const out = renderFramed('none', 1215, 2160, () => {}, { createCanvas });
+  assert.equal(made.length, 1);
+  assert.deepEqual([out.width, out.height], [1215, 2160]);
+  assert.equal(out.draws.length, 0);
+});
+
+test('renderFramed libera los lienzos si el dibujo falla', () => {
+  const { made, createCanvas } = fakeCanvases();
+  assert.throws(() => renderFramed('negro', 500, 600, () => { throw new Error('x'); }, { createCanvas }), /x/);
+  assert.ok(made.every((c) => c.width === 0));
+});
+
+test('cada lámina del carrusel lleva su marco y mantiene 1080x1350', async () => {
+  const { made, createCanvas } = fakeCanvases();
+  const strip = { width: 3240, height: 1350, getContext: () => ({}) };
+  const blobs = await exportCarousel(strip, 3, 'a.png', { createCanvas }, { frame: 'galeria' });
+  assert.equal(blobs.length, 3);
+  assert.deepEqual(blobs.map((b) => [b.w, b.h]), Array(3).fill([1080, 1350]));
+  const { inner } = frameLayout('galeria', 1080, 1350);
+  const framed = made.filter((c) => c.rects.length);
+  assert.equal(framed.length, 3);
+  for (const [i, c] of framed.entries()) {
+    const d = c.draws[0];
+    assert.deepEqual(d.slice(1, 5), [0, 0, 1080, 1350]);
+    assert.deepEqual(d.slice(5), [inner.x, inner.y, inner.w, inner.h], `lámina ${i + 1} escala su trozo al interior`);
+  }
+  assert.ok(made.every((c) => c.width === 0), 'todo se libera');
+});
+
+test('carrusel sin marco sigue cortando igual que antes', async () => {
+  const { made, createCanvas } = fakeCanvases();
+  const strip = { width: 2160, height: 1350, getContext: () => ({}) };
+  await exportCarousel(strip, 2, 'a.png', { createCanvas }, { frame: 'none' });
+  assert.equal(made.length, 2);
+  assert.ok(made.every((c) => c.rects.length === 0));
+});
+
+test('paintFramedStrip enmarca cada lámina de la vista previa', () => {
+  const { made, createCanvas } = fakeCanvases();
+  const target = createCanvas(300, 200);
+  paintFramedStrip(target, 'negro', 2, () => {}, { createCanvas });
+  const inner0 = frameLayout('negro', 150, 200).inner;
+  const sc = target.draws.filter((d) => d.length === 9);
+  assert.equal(sc.length, 2);
+  assert.deepEqual(sc[1].slice(1), [150, 0, 150, 200, 150 + inner0.x, inner0.y, inner0.w, inner0.h]);
+});
