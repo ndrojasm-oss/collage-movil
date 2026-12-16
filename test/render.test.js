@@ -551,3 +551,62 @@ test('celdas sin foto no llevan fade y el radius por celda manda sobre el global
   const c = gradCtx(); renderCollage(c, st, [withId('A')], { ...base, width: 3240, height: 1350, refWidth: 3240, radius: 12 });
   assert.equal(c.calls.find((x) => x[0] === 'roundRect')[5], 40);
 });
+
+/* ---------- Sellos encima ---------- */
+const stamp = (id, extra = {}) => ({ id, bitmap: { id }, width: 200, height: 100, x: 0.5, y: 0.5, scale: 0.4, opacity: 0.6, ...extra });
+// Rastrea globalAlpha y el filtro vigente en cada drawImage.
+function alphaCtx() {
+  const ctx = filterCtx();
+  let a = 1;
+  Object.defineProperty(ctx, 'globalAlpha', { get: () => a, set: (v) => { a = v; } });
+  const saved = [];
+  const save = ctx.save, restore = ctx.restore;
+  ctx.save = function () { saved.push(a); save.call(this); };
+  ctx.restore = function () { a = saved.pop(); restore.call(this); };
+  const draw = ctx.drawImage;
+  ctx.drawImage = function (...args) { draw.apply(this, args); this.calls[this.calls.length - 1].push({ alpha: a }); };
+  return ctx;
+}
+
+test('render dibuja los sellos después del filtro, con su opacidad y sin teñirlos', () => {
+  const made = [];
+  const createCanvas = (w, h) => { const ctx = alphaCtx(); const c = { width: w, height: h, ctx, getContext: () => ctx }; made.push(c); return c; };
+  const ctx = alphaCtx();
+  renderCollage(ctx, plain, [photo(), photo()], { ...base, filter: { id: 'bn', intensity: 1 }, createCanvas, overlays: [stamp('s1')] });
+  const d = ctx.calls.filter((c) => c[0] === 'drawImage');
+  assert.equal(d.length, 2); // la capa filtrada y el sello
+  assert.equal(d[0][1], made[0]);
+  assert.equal(d[0].at(-1).filter, 'grayscale(1)');
+  const s = d[1];
+  assert.deepEqual(s[1], { id: 's1' });
+  assert.deepEqual(s.slice(2, 6), [1080 * 0.3, 1350 * 0.5 - 1080 * 0.4 * 0.25, 1080 * 0.4, 1080 * 0.2]);
+  assert.equal(s.at(-1).filter, 'none');
+  assert.equal(s.at(-1).alpha, 0.6);
+  // el lienzo intermedio no contiene el sello
+  assert.ok(!made[0].ctx.calls.some((c) => c[0] === 'drawImage' && c[1] && c[1].id === 's1'));
+  assert.equal(balance(ctx), 0);
+});
+
+test('sin filtro los sellos van después de las fotos y la decoración', () => {
+  const ctx = alphaCtx();
+  const style = { ...plain, decor: [{ type: 'rule', x: 0.1, y: 0.5, w: 0.8 }] };
+  renderCollage(ctx, style, [photo(), photo()], { ...base, overlays: [stamp('s1'), stamp('s2', { opacity: 1 })] });
+  const d = ctx.calls.filter((c) => c[0] === 'drawImage');
+  assert.deepEqual(d.map((c) => c[1].id), ['b', 'b', 's1', 's2']);
+  assert.ok(ctx.calls.findIndex((c) => c[0] === 'stroke' || c[0] === 'fillRect' && c[5] !== '#111111') < ctx.calls.indexOf(d[2]));
+  assert.equal(d[3].at(-1).alpha, 1);
+});
+
+test('los sellos van antes de los marcadores de la vista previa y los marcadores no los tiñen', () => {
+  const ctx = alphaCtx();
+  renderCollage(ctx, plain, [photo(), null], { ...base, preview: true, overlays: [stamp('s1')] });
+  const iStamp = ctx.calls.findIndex((c) => c[0] === 'drawImage' && c[1].id === 's1');
+  const iMarker = ctx.calls.findIndex((c) => c[0] === 'fill');
+  assert.ok(iStamp >= 0 && iMarker > iStamp);
+});
+
+test('sellos inválidos se ignoran sin error', () => {
+  const ctx = alphaCtx();
+  renderCollage(ctx, plain, [photo(), photo()], { ...base, overlays: [null, { id: 'x' }, stamp('ok', { bitmap: null }), 5] });
+  assert.equal(ctx.calls.filter((c) => c[0] === 'drawImage').length, 2);
+});

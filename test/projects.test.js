@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROJECT_VERSION, serializeState, restoreState, createProjectStore, storageErrorMessage,
-  ProjectStoreError, createSaveQueue, projectAfterDelete, hasWorkToSave, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, projectAfterDelete, hasWorkToSave, decodeProjectPhotos, decodeProjectOverlays,
 } from '../src/core/projects.js';
 import { createState, setStyle, setFilter, setText, setCaption, setMode, setSlides } from '../src/ui/steps.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
@@ -504,4 +504,64 @@ test('projects conserva backdropPhotoId; proyectos viejos o con id desconocido d
   const old = { ...data }; delete old.backdropPhotoId;
   assert.equal(restoreState(old, [ph('a'), ph('b')]).backdropPhotoId, null);
   assert.equal(serializeState(createState(BUILTIN_STYLES)).backdropPhotoId, null);
+});
+
+/* ---------- Sellos ---------- */
+const stampOf = (id, extra = {}) => ({ id, bitmap: { close() {} }, width: 300, height: 150, x: 0.4, y: 0.7, scale: 0.35, opacity: 0.8, ...extra });
+
+test('serializeState guarda la posición de cada sello y restoreState los recupera sin bitmaps en los datos', () => {
+  const s = { ...createState(BUILTIN_STYLES), overlays: [stampOf('o1'), stampOf('o2', { x: 0.1, opacity: 0.3 })] };
+  const data = JSON.parse(JSON.stringify(serializeState(s)));
+  assert.ok(!JSON.stringify(data.overlays).includes('bitmap'));
+  assert.deepEqual(data.overlays[0], { id: 'o1', width: 300, height: 150, x: 0.4, y: 0.7, scale: 0.35, opacity: 0.8 });
+  const back = restoreState(data, [], BUILTIN_STYLES, CAROUSEL_STYLES, [stampOf('o2', { x: 9 }), stampOf('o1')]);
+  assert.deepEqual(back.overlays.map((o) => o.id), ['o1', 'o2']);
+  assert.equal(back.overlays[0].x, 0.4);
+  assert.equal(back.overlays[1].x, 0.1);
+  assert.equal(back.overlays[1].opacity, 0.3);
+  assert.ok(back.overlays[0].bitmap);
+});
+
+test('un proyecto antiguo sin sellos abre con overlays vacío', () => {
+  assert.deepEqual(restoreState({ version: 1, photos: [] }, []).overlays, []);
+  assert.deepEqual(restoreState(null, []).overlays, []);
+  assert.deepEqual(restoreState({ version: 1, overlays: 'x' }, [], BUILTIN_STYLES, CAROUSEL_STYLES, [stampOf('o1')]).overlays.map((o) => o.id), ['o1']);
+  assert.deepEqual(serializeState(createState(BUILTIN_STYLES)).overlays, []);
+});
+
+test('restoreState recorta datos de sellos fuera de rango y limita a 3', () => {
+  const data = { version: 1, overlays: [{ id: 'a', x: 4, y: -1, scale: 50, opacity: 0 }] };
+  const list = ['a', 'b', 'c', 'd'].map((id) => stampOf(id));
+  const back = restoreState(data, [], BUILTIN_STYLES, CAROUSEL_STYLES, list);
+  assert.equal(back.overlays.length, 3);
+  assert.deepEqual([back.overlays[0].x, back.overlays[0].y, back.overlays[0].scale, back.overlays[0].opacity], [1, 0, 1, 0.1]);
+});
+
+test('el almacén guarda los sellos como blobs aparte, los recupera, no deja huérfanos y los duplica', async () => {
+  const store = createProjectStore(fakeIdb());
+  await store.put(project('a', 100, { overlays: [{ id: 'o1', blob: blob('png1') }, { id: 'o2', blob: blob('png2') }] }));
+  const got = await store.get('a');
+  assert.deepEqual(got.overlays.map((o) => o.id), ['o1', 'o2']);
+  assert.equal(await got.overlays[1].blob.text(), 'png2');
+  assert.deepEqual(got.photos.map((p) => p.id), ['p1', 'p2']); // los sellos no se mezclan con las fotos
+  assert.equal((await store.list())[0].photoCount, 2);
+  await store.put(project('a', 200, { overlays: [{ id: 'o1', blob: blob('nuevo') }] }));
+  assert.deepEqual((await store.get('a')).overlays.map((o) => o.id), ['o1']);
+  const copy = await store.duplicate('a');
+  assert.equal(await (await store.get(copy.id)).overlays[0].blob.text(), 'nuevo');
+  await store.put(project('b', 300));
+  assert.deepEqual((await store.get('b')).overlays, []); // proyecto sin sellos
+  await store.remove('a');
+  assert.equal(await store.get('a'), null);
+});
+
+test('decodeProjectOverlays salta el sello que no se decodifica y lo cuenta', async () => {
+  const stored = [{ id: 'o1', blob: 'ok' }, { id: 'o2', blob: 'roto' }, { id: 'o3', blob: 'ok' }];
+  const decode = async (b) => { if (b === 'roto') throw new Error('x'); return { width: 10, height: 5, close() {} }; };
+  const { overlays, failed } = await decodeProjectOverlays(stored, decode);
+  assert.deepEqual(overlays.map((o) => o.id), ['o1', 'o3']);
+  assert.equal(overlays[0].width, 10);
+  assert.equal(failed, 1);
+  const none = await decodeProjectOverlays(undefined, decode);
+  assert.deepEqual(none, { overlays: [], failed: 0 });
 });
