@@ -70,8 +70,9 @@ function build(id, name, rings, withInset) {
     const cl0 = Math.min(...cp.map((p) => p[0])), cl1 = Math.max(...cp.map((p) => p[0]));
     const cb0 = Math.min(...cp.map((p) => p[1])), cb1 = Math.max(...cp.map((p) => p[1]));
     const cc = Math.cos(((cb0 + cb1) / 2) * Math.PI / 180);
-    const s = (INSET_W * W) / ((cl1 - cl0) * cc);      // factor de escala propio (sobre grados)
-    const iw = INSET_W * W, ih = (cb1 - cb0) * s;       // en grados proyectados de la caja
+    const pad = round(0.012 * W);                        // margen interior del recuadro
+    const s = (INSET_W * W - 2 * pad) / ((cl1 - cl0) * cc);      // factor de escala propio (sobre grados)
+    const iw = INSET_W * W, ih = (cb1 - cb0) * s + 2 * pad;       // en grados proyectados de la caja
     // Se baja el borde inferior de la caja (desde el de la península) hasta que el recuadro,
     // apoyado en ese borde y con margen, no toque la península.
     const margin = 0.02 * W;
@@ -81,10 +82,10 @@ function build(id, name, rings, withInset) {
     proj.H = H;
     const iy = (H - ih) / H;
     inset = { x: 0, y: round(iy), w: round(iw / W), h: round(ih / H) };
-    proj.can = { lon0: round(cl0), lat1: round(cb1), s: Math.round(s * 1e6) / 1e6, cc: round(cc) };
+    proj.can = { lon0: round(cl0), lat1: round(cb1), s: Math.round(s * 1e6) / 1e6, cc: round(cc), p: pad };
   } else proj.H = round(H);
   const P = (lon, lat, isCan) => isCan
-    ? [(lon - proj.can.lon0) * proj.can.cc * proj.can.s / W + inset.x, (proj.can.lat1 - lat) * proj.can.s / H + inset.y]
+    ? [(lon - proj.can.lon0) * proj.can.cc * proj.can.s / W + inset.x + proj.can.p / W, (proj.can.lat1 - lat) * proj.can.s / H + inset.y + proj.can.p / H]
     : [(lon - proj.lon0) * proj.c / W, (proj.lat1 - lat) / proj.H];
   const out = rings.map((r) => dpRing(r.pts.map(([lo, la]) => P(lo, la, r.can)), EPS))
     .filter((r) => r.length >= 4)

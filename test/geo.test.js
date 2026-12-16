@@ -91,3 +91,43 @@ test('pointInShape es rápido (50 000 llamadas)', () => {
   assert.ok(Date.now() - t < 500, `${Date.now() - t} ms`);
   assert.ok(n > 0);
 });
+
+test('los vértices de las Canarias quedan al menos pad/2 dentro del borde del recuadro', () => {
+  const s = COUNTRIES.espana, r = s.inset, pad = s.proj.can.p, px = pad / 2 / s.proj.W, py = pad / 2 / s.proj.H;
+  let n = 0;
+  for (const ring of s.rings) {
+    if (!ring.every(([x, y]) => x <= r.x + r.w && y >= r.y)) continue;
+    for (const [x, y] of ring) {
+      n++;
+      assert.ok(x >= r.x + px && x <= r.x + r.w - px && y >= r.y + py && y <= r.y + r.h - py, `${x},${y}`);
+    }
+  }
+  assert.ok(n > 20);
+});
+
+test('project() de puntos de costa cae junto a la silueta (sin deriva)', () => {
+  const dist = (shape, x, y) => {
+    let best = 1e9;
+    for (const r of shape.rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [ax, ay] = r[j], [bx, by] = r[i], dx = bx - ax, dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+    }
+    return best;
+  };
+  for (const [id, n, lon, lat] of [['espana', 'Cabo de Gata', -2.19, 36.72], ['espana', 'Cap de Creus', 3.32, 42.32], ['espana', 'Fisterra', -9.27, 42.91], ['colombia', 'Punta Gallinas', -71.33, 12.46], ['colombia', 'Leticia', -69.94, -4.2]]) {
+    const [x, y] = project(id, lon, lat);
+    assert.ok(dist(COUNTRIES[id], x, y) < 0.012, `${n}: ${dist(COUNTRIES[id], x, y)}`);
+  }
+});
+
+test('pointInShape usa la regla par-impar (agujero y anillos separados)', () => {
+  const sq = (a, b) => [[a, a], [b, a], [b, b], [a, b]];
+  const hole = { rings: [sq(0.1, 0.9), sq(0.4, 0.6)] };
+  assert.equal(pointInShape(hole, 0.2, 0.2), true);
+  assert.equal(pointInShape(hole, 0.5, 0.5), false, 'agujero');
+  const two = { rings: [sq(0.05, 0.3), sq(0.6, 0.9)] };
+  assert.equal(pointInShape(two, 0.15, 0.15), true);
+  assert.equal(pointInShape(two, 0.75, 0.75), true);
+  assert.equal(pointInShape(two, 0.45, 0.45), false);
+});

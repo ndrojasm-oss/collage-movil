@@ -6,7 +6,7 @@ export function project(shapeId, lon, lat) {
   const p = COUNTRIES[shapeId].proj;
   if (p.can && lat < 30 && lon < -12) {
     const ins = COUNTRIES[shapeId].inset;
-    return [(lon - p.can.lon0) * p.can.cc * p.can.s / p.W + ins.x, (p.can.lat1 - lat) * p.can.s / p.H + ins.y];
+    return [(lon - p.can.lon0) * p.can.cc * p.can.s / p.W + ins.x + p.can.p / p.W, (p.can.lat1 - lat) * p.can.s / p.H + ins.y + p.can.p / p.H];
   }
   return [(lon - p.lon0) * p.c / p.W, (p.lat1 - lat) / p.H];
 }
