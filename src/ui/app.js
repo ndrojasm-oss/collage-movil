@@ -16,6 +16,7 @@ import {
   LONG_PRESS_MS, hitCell, swapPhotos, movePhoto, setPhotoView, applyPinch, zoomAround,
   panDeltaForDrag, clientToCanvas, exceedsTolerance,
 } from './gestures.js';
+import { setupPwa } from './pwa.js';
 import { FILTERS } from '../core/filters.js';
 import {
   exportSize, exportFileName, exportAndShare, exportAndSave, exportCarouselAndShare, exportCarouselAndSave,
@@ -990,3 +991,12 @@ if (document.fonts && document.fonts.load) {
   Promise.all([document.fonts.load("600 40px 'Fraunces'"), document.fonts.load("500 40px 'Inter'")])
     .then(() => { renderStep(); });
 }
+
+/* ---------- Instalación y modo sin conexión ---------- */
+function showUpdate(message, apply) {
+  let b = $('#update-notice');
+  if (!b) { b = el('button', { id: 'update-notice', class: 'update-notice', type: 'button' }); document.body.append(b); }
+  b.textContent = message;
+  b.onclick = () => { b.disabled = true; apply(); };
+}
+setupPwa({ serviceWorker: typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined, showUpdate, reload: () => location.reload() });
