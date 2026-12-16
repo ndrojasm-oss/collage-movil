@@ -14,6 +14,12 @@
 //   { type: 'frame', style: 'polaroid', color? }          marco blanco bajo cada celda
 // Celdas con "rotate" (grados) se dibujan giradas sobre su centro.
 //
+// Estilos v2: celda con "fade" { side, size } (gradiente de transparente al color de fondo efectivo sobre
+// el borde `side`, en fracción de la celda) y "radius" propio (px de un lienzo de 1080 de ancho, escalado
+// con opts.refWidth); estilo con "backdrop" { source, blur }: la foto opts.backdropPhoto (o, si no se da,
+// la primera) cubre el lienzo entero, difuminada, entre el color de fondo y las celdas. Orden de dibujo:
+// color de fondo, foto de fondo, celdas (con fade), decoración. blur y radius de celda se escalan igual que
+// gap y radius: opts.width / (opts.refWidth || 1080).
 // opts.fonts = { title?, subtitle? }: id de FONTS elegido por el usuario para esa ranura (manda sobre la letra del estilo).
 // opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas? }
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
@@ -54,6 +60,129 @@ function roundedPath(ctx, c, r) {
   ctx.closePath();
 }
 
+const REF_WIDTH = 1080;
+const isNum = (n) => typeof n === 'number' && Number.isFinite(n);
+
+// '#rgb', '#rgba', '#rrggbb' o '#rrggbbaa' -> [r, g, b]; null si no es un color hexadecimal.
+function hexRgb(c) {
+  const m = /^#([0-9a-f]{3,8})$/i.exec(typeof c === 'string' ? c.trim() : '');
+  if (!m) return null;
+  let h = m[1];
+  if (h.length === 3 || h.length === 4) h = [...h].map((x) => x + x).join('');
+  if (h.length !== 6 && h.length !== 8) return null;
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+}
+
+// Difuminado del borde de una celda foto: de transparente (interior) al color de fondo (borde `side`).
+function drawFade(ctx, cell, fade, bg) {
+  if (!fade || !isNum(fade.size) || fade.size <= 0) return;
+  const rgb = hexRgb(bg) || [0, 0, 0];
+  const solid = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 1)`;
+  const clear = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`;
+  const { x, y, w, h } = cell;
+  const sz = Math.min(1, fade.size);
+  let line; // [x0, y0, x1, y1]: de la parte transparente al borde opaco
+  if (fade.side === 'bottom') line = [0, y + h * (1 - sz), 0, y + h];
+  else if (fade.side === 'top') line = [0, y + h * sz, 0, y];
+  else if (fade.side === 'left') line = [x + w * sz, 0, x, 0];
+  else if (fade.side === 'right') line = [x + w * (1 - sz), 0, x + w, 0];
+  else return;
+  const g = ctx.createLinearGradient(...line);
+  g.addColorStop(0, clear);
+  g.addColorStop(1, solid);
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+}
+
+/* ---------- Foto de fondo difuminada ---------- */
+// Se guarda el fondo ya difuminado por foto + tamaño + blur (solo en vista previa y para lienzos pequeños)
+// para no repetir un desenfoque caro en cada fotograma. Se libera al quitar la foto.
+const CACHE_MAX = 6;
+const CACHE_MAX_PIXELS = 2.5e6;
+const backdropCache = new Map(); // clave -> lienzo difuminado (el último usado, al final)
+
+function freeCanvas(c) { try { if (c) c.width = 0; } catch { /* nada */ } }
+export function releaseBackdrop(photoId) {
+  for (const [k, c] of backdropCache) {
+    if (k.startsWith(`${photoId}|`)) { freeCanvas(c); backdropCache.delete(k); }
+  }
+}
+export function clearBackdropCache() {
+  backdropCache.forEach(freeCanvas);
+  backdropCache.clear();
+}
+
+// Dibuja la foto en modo cover sobre w x h, con un margen para que el desenfoque no deje bordes claros.
+function drawCover(g, photo, w, h, margin) {
+  const dw = w + margin * 2, dh = h + margin * 2;
+  const s = fitCover(photo.width, photo.height, { w: dw, h: dh }, photo.view);
+  g.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, 0 - margin, 0 - margin, dw, dh);
+}
+
+// Lienzo w x h con la foto cover difuminada (blur en px del lienzo). Devuelve null si no se puede crear.
+function blurredBackdrop(photo, w, h, blur, createCanvas) {
+  const make = createCanvas || defaultCreateCanvas;
+  let out = null, tmp = null;
+  try {
+    out = make(w, h);
+    const g = out && out.getContext && out.getContext('2d');
+    if (!g) return null;
+    g.save();
+    if (typeof g.filter === 'string') {
+      g.filter = `blur(${Math.round(blur * 100) / 100}px)`;
+      drawCover(g, photo, w, h, Math.ceil(blur * 3));
+    } else {
+      // Sin ctx.filter (p. ej. Safari): reducir y ampliar con suavizado da un desenfoque parecido.
+      const f = Math.max(2, blur * 1.2);
+      const sw = Math.max(1, Math.round(w / f)), sh = Math.max(1, Math.round(h / f));
+      tmp = make(sw, sh);
+      const t = tmp && tmp.getContext && tmp.getContext('2d');
+      if (!t) { drawCover(g, photo, w, h, 0); g.restore(); return out; }
+      drawCover(t, photo, sw, sh, 1);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(tmp, 0, 0, sw, sh, 0, 0, w, h);
+    }
+    g.restore();
+    return out;
+  } catch {
+    freeCanvas(out);
+    return null;
+  } finally {
+    freeCanvas(tmp);
+  }
+}
+
+// Dibuja la foto de fondo a lienzo completo. Con blur 0 va directa; si no, difuminada (con caché en vista previa).
+function drawBackdrop(ctx, photo, W, H, blurPx, opts) {
+  if (!(blurPx > 0.5)) {
+    ctx.save();
+    drawCover(ctx, photo, W, H, 0);
+    ctx.restore();
+    return;
+  }
+  const key = `${photo.id}|${W}x${H}|${Math.round(blurPx * 100) / 100}`;
+  const cacheable = !!opts.preview && photo.id != null && W * H <= CACHE_MAX_PIXELS;
+  let layer = cacheable ? backdropCache.get(key) : null;
+  if (layer) { backdropCache.delete(key); backdropCache.set(key, layer); }
+  else {
+    layer = blurredBackdrop(photo, W, H, blurPx, opts.createCanvas);
+    if (layer && cacheable) {
+      backdropCache.set(key, layer);
+      while (backdropCache.size > CACHE_MAX) {
+        const [k, old] = backdropCache.entries().next().value;
+        freeCanvas(old); backdropCache.delete(k);
+      }
+    }
+  }
+  if (!layer) { // sin lienzo intermedio: mejor la foto sin difuminar que ningún fondo
+    ctx.save(); drawCover(ctx, photo, W, H, 0); ctx.restore();
+    return;
+  }
+  ctx.drawImage(layer, 0, 0);
+  if (!cacheable) freeCanvas(layer);
+}
+
 function normalizeFilter(f) {
   if (typeof f === 'string') return { id: f, intensity: 1 };
   if (f && typeof f === 'object') return { id: f.id, intensity: f.intensity };
@@ -71,6 +200,8 @@ function defaultCreateCanvas(w, h) {
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
 function drawLayer(ctx, style, photos, opts, part) {
   const { width: W, height: H } = opts;
+  const k = W / (isNum(opts.refWidth) && opts.refWidth > 0 ? opts.refWidth : REF_WIDTH);
+  const bg = opts.background || style.background || '#1F1F1F';
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
   const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
   const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
@@ -83,8 +214,11 @@ function drawLayer(ctx, style, photos, opts, part) {
 
   ctx.save();
   if (content) {
-    ctx.fillStyle = opts.background || style.background || '#1F1F1F';
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+    const bd = style.backdrop;
+    const back = opts.backdropPhoto !== undefined ? opts.backdropPhoto : (Array.isArray(photos) ? photos[0] : null);
+    if (bd && back && back.bitmap) drawBackdrop(ctx, back, W, H, (isNum(bd.blur) ? bd.blur : 0) * k, opts);
   }
 
   const cells = computeCells(style, W, H, { gap: opts.gap });
@@ -99,11 +233,13 @@ function drawLayer(ctx, style, photos, opts, part) {
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
     if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
-    roundedPath(ctx, cell, radius);
+    const own = style.cells[i] && isNum(style.cells[i].radius) ? style.cells[i].radius * k : radius;
+    roundedPath(ctx, cell, own);
     if (filled) {
       ctx.clip();
       const s = fitCover(photo.width, photo.height, cell, photo.view);
       ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
+      if (style.cells[i] && style.cells[i].fade) drawFade(ctx, cell, style.cells[i].fade, bg);
     } else {
       ctx.fillStyle = 'rgba(128,128,128,0.18)';
       ctx.fill();

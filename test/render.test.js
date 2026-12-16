@@ -384,3 +384,170 @@ test('un título largo en pacifico se encoge para caber', () => {
   assert.ok(px < Math.round(0.08 * 1080));
   assert.ok(title.length * 0.5 * px <= 1080 * 0.98);
 });
+
+// ---- Estilos v2, tarea 2: fade, foto de fondo y radius por celda ----
+import { releaseBackdrop, clearBackdropCache } from '../src/ui/render.js';
+
+function gradCtx(opts = {}) {
+  const ctx = fakeCtx();
+  ctx.gradients = [];
+  ctx.createLinearGradient = (...a) => {
+    const g = { coords: a, stops: [], addColorStop(o, c) { this.stops.push([o, c]); } };
+    ctx.gradients.push(g);
+    return g;
+  };
+  if (opts.filter) {
+    let f = 'none';
+    ctx.assigned = [];
+    Object.defineProperty(ctx, 'filter', { get: () => f, set: (v) => { ctx.assigned.push(v); f = v; } });
+  }
+  return ctx;
+}
+function layers({ filter = true } = {}) {
+  const made = [];
+  const createCanvas = (w, h) => {
+    const ctx = gradCtx({ filter });
+    const c = { width: w, height: h, size: [w, h], ctx, getContext: () => ctx };
+    made.push(c);
+    return c;
+  };
+  return { made, createCanvas };
+}
+const withId = (id, extra = {}) => ({ id, bitmap: { id }, width: 400, height: 300, ...extra });
+const bdPlain = (backdrop, cells) => ({ ...plain, backdrop, ...(cells ? { cells } : {}) });
+
+test('render dibuja el fondo con foto antes que las celdas, a lienzo completo', () => {
+  clearBackdropCache();
+  const ctx = gradCtx();
+  const A = withId('A'), B = withId('B'), C = withId('C');
+  renderCollage(ctx, bdPlain({ source: 'chosen', blur: 0 }), [A, B], { ...base, backdropPhoto: C });
+  const d = draws(ctx);
+  assert.equal(d.length, 3);
+  assert.equal(d[0][1].id, 'C');
+  assert.deepEqual(d[0].slice(6), [0, 0, 1080, 1350]); // cover a todo el lienzo
+  assert.equal(d[1][1].id, 'A');
+  assert.equal(d[2][1].id, 'B');
+  const n = names(ctx);
+  assert.ok(n.indexOf('fillRect') < n.indexOf('drawImage'), 'primero el color de fondo');
+});
+
+test("con source 'first' y sin backdropPhoto el fondo es la foto de la celda 0 (que también se ve en su celda)", () => {
+  clearBackdropCache();
+  const ctx = gradCtx();
+  renderCollage(ctx, bdPlain({ source: 'first', blur: 0 }), [withId('A'), withId('B')], base);
+  const d = draws(ctx);
+  assert.deepEqual(d.map((c) => c[1].id), ['A', 'A', 'B']);
+});
+
+test('un estilo sin backdrop o sin foto no dibuja fondo extra', () => {
+  const a = gradCtx(); renderCollage(a, plain, [withId('A'), withId('B')], { ...base, backdropPhoto: withId('Z') });
+  assert.equal(draws(a).length, 2);
+  const b = gradCtx(); renderCollage(b, bdPlain({ source: 'chosen', blur: 0 }), [withId('A'), withId('B')], { ...base, backdropPhoto: null });
+  assert.equal(draws(b).length, 2);
+});
+
+test('el difuminado del fondo escala con el ancho y usa ctx.filter blur() en un lienzo intermedio', () => {
+  clearBackdropCache();
+  const { made, createCanvas } = layers();
+  const ctx = gradCtx();
+  renderCollage(ctx, bdPlain({ source: 'chosen', blur: 20 }), [withId('A')], { ...base, width: 2160, height: 2700, backdropPhoto: withId('C'), createCanvas });
+  assert.equal(made.length, 1);
+  assert.ok(made[0].ctx.assigned.includes('blur(40px)'), made[0].ctx.assigned.join());
+  // el lienzo principal recibe el fondo ya difuminado y luego la celda
+  const d = draws(ctx);
+  assert.equal(d[0][1], made[0]);
+  assert.equal(d[1][1].id, 'A');
+  assert.equal(ctx.assigned === undefined, true); // nunca se asigna blur en el lienzo final
+  // carrusel: refWidth de la franja
+  const l2 = layers();
+  renderCollage(gradCtx(), bdPlain({ source: 'chosen', blur: 20 }), [], { ...base, width: 3240, height: 1350, refWidth: 3240, backdropPhoto: withId('D'), createCanvas: l2.createCanvas });
+  assert.ok(l2.made[0].ctx.assigned.includes('blur(20px)'));
+});
+
+test('sin ctx.filter usa el respaldo de reducir y ampliar (sin lanzar) y aun así dibuja el fondo', () => {
+  clearBackdropCache();
+  const { made, createCanvas } = layers({ filter: false });
+  const ctx = gradCtx();
+  renderCollage(ctx, bdPlain({ source: 'chosen', blur: 20 }), [withId('A')], { ...base, backdropPhoto: withId('E'), createCanvas });
+  assert.ok(made.length >= 2, 'lienzo pequeño y lienzo del fondo');
+  assert.ok(made.every((c) => !c.ctx.assigned));
+  assert.equal(draws(ctx).length, 2);
+  assert.equal(draws(ctx)[0][1], made[0]);
+});
+
+test('el fondo difuminado se guarda por foto + tamaño + blur y se libera al quitar la foto', () => {
+  clearBackdropCache();
+  const { made, createCanvas } = layers();
+  const o = { ...base, preview: true, backdropPhoto: withId('F'), createCanvas };
+  const st = bdPlain({ source: 'chosen', blur: 12 });
+  renderCollage(gradCtx(), st, [], o);
+  renderCollage(gradCtx(), st, [], o);
+  assert.equal(made.length, 1, 'la segunda vez reutiliza el fondo');
+  renderCollage(gradCtx(), bdPlain({ source: 'chosen', blur: 13 }), [], o);
+  assert.equal(made.length, 2, 'otro blur, otro fondo');
+  renderCollage(gradCtx(), st, [], { ...o, width: 540, height: 675 });
+  assert.equal(made.length, 3, 'otro tamaño, otro fondo');
+  releaseBackdrop('F');
+  renderCollage(gradCtx(), st, [], o);
+  assert.equal(made.length, 4, 'tras liberar se vuelve a calcular');
+});
+
+test('al exportar (sin preview) el fondo difuminado no se guarda en memoria', () => {
+  clearBackdropCache();
+  const { made, createCanvas } = layers();
+  const o = { ...base, preview: false, backdropPhoto: withId('G'), createCanvas };
+  const st = bdPlain({ source: 'chosen', blur: 12 });
+  renderCollage(gradCtx(), st, [], o);
+  renderCollage(gradCtx(), st, [], o);
+  assert.equal(made.length, 2);
+  assert.ok(made.every((c) => c.width === 0), 'los lienzos se liberan');
+});
+
+const fadeStyle = (fade, extra = {}) => bdPlain(undefined, [{ x: 0, y: 0, w: 0.5, h: 1, fade, ...extra }, { x: 0.5, y: 0, w: 0.5, h: 1 }]);
+
+test('fade dibuja un gradiente transparente -> color de fondo efectivo sobre la foto, dentro del recorte', () => {
+  const ctx = gradCtx();
+  renderCollage(ctx, fadeStyle({ side: 'bottom', size: 0.4 }), [withId('A'), withId('B')], { ...base, gap: 0, background: '#102030' });
+  assert.equal(ctx.gradients.length, 1);
+  const g = ctx.gradients[0];
+  assert.deepEqual(g.coords, [0, 1350 * 0.6, 0, 1350]);
+  assert.equal(g.stops[0][0], 0); assert.equal(g.stops[1][0], 1);
+  assert.match(g.stops[0][1], /^rgba\(16,\s*32,\s*48,\s*0\)$/);
+  assert.match(g.stops[1][1], /^(#102030|rgba\(16,\s*32,\s*48,\s*1\))$/);
+  const n = names(ctx);
+  const clip = n.indexOf('clip'), img = n.indexOf('drawImage');
+  const gradFill = ctx.calls.findIndex((c) => c[0] === 'fillRect' && c[5] === g);
+  assert.ok(clip < img && img < gradFill, 'fade tras la foto, con el recorte activo');
+  assert.deepEqual(ctx.calls[gradFill].slice(1, 5), [0, 0, 540, 1350]);
+});
+
+test('el difuminado usa el color de fondo efectivo (paleta incluida) y cada lado orienta el gradiente', () => {
+  const sides = { top: [0, 1350 * 0.3, 0, 0], left: [540 * 0.3, 0, 0, 0], right: [540 * 0.7, 0, 540, 0] };
+  for (const [side, coords] of Object.entries(sides)) {
+    const ctx = gradCtx();
+    renderCollage(ctx, fadeStyle({ side, size: 0.3 }), [withId('A')], { ...base, gap: 0, background: '#ABCDEF', palette: { background: '#ABCDEF', frame: '#fff', text: '#000' } });
+    const g = ctx.gradients[0];
+    // transparente en el interior, color del fondo en el borde
+    assert.deepEqual(g.coords.map((v) => Math.round(v)), coords.map((v) => Math.round(v)), side);
+    assert.match(g.stops[1][1], /^(#abcdef|rgba\(171,\s*205,\s*239,\s*1\))$/i);
+  }
+  // sin opts.background cae al fondo del estilo
+  const ctx = gradCtx();
+  renderCollage(ctx, fadeStyle({ side: 'bottom', size: 0.3 }), [withId('A')], { ...base, background: undefined });
+  assert.match(ctx.gradients[0].stops[1][1], /^(#222222|#222|rgba\(34,\s*34,\s*34,\s*1\))$/);
+});
+
+test('celdas sin foto no llevan fade y el radius por celda manda sobre el global', () => {
+  const ctx = gradCtx();
+  renderCollage(ctx, fadeStyle({ side: 'bottom', size: 0.3 }), [], base);
+  assert.equal(ctx.gradients.length, 0);
+  const st = fadeStyle(undefined, { radius: 40 });
+  const a = gradCtx(); renderCollage(a, st, [withId('A'), withId('B')], { ...base, radius: 6 });
+  const rr = a.calls.filter((c) => c[0] === 'roundRect').map((c) => c[5]);
+  assert.deepEqual(rr, [40, 6]);
+  // el radius de celda son px de un lienzo de 1080: escala con el ancho (y con refWidth en franjas)
+  const b = gradCtx(); renderCollage(b, st, [withId('A')], { ...base, width: 2160, height: 2700, radius: 12 });
+  assert.equal(b.calls.find((c) => c[0] === 'roundRect')[5], 80);
+  const c = gradCtx(); renderCollage(c, st, [withId('A')], { ...base, width: 3240, height: 1350, refWidth: 3240, radius: 12 });
+  assert.equal(c.calls.find((x) => x[0] === 'roundRect')[5], 40);
+});
