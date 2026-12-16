@@ -52,6 +52,7 @@ export const SHELL_FILES = [
   './src/ui/fonts.js',
   './src/ui/faces.js',
   './src/ui/gestures.js',
+  './src/ui/view.js',
   './src/ui/pwa.js',
   './src/ui/render.js',
   './src/ui/sample.js',
