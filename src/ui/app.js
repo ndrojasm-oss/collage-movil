@@ -1,6 +1,5 @@
 // Cableado del DOM: cuatro pasos (Fotos, Estilo, Ajustes, Exportar).
 import { BUILTIN_STYLES } from '../styles/builtin.js';
-import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { createPackStore, syncPacks, installedStyles, splitInstalled, INDEX_PATH } from '../core/packs.js';
 import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize, photoLoadSide } from '../core/photos.js';
@@ -16,7 +15,7 @@ import {
 } from '../core/overlays.js';
 import { renderCollage, releaseBackdrop, clearBackdropCache } from './render.js';
 import { ensureFonts } from './fonts.js';
-import { FONTS, isFontId, fontFamily } from '../core/fonts.js';
+import { FONTS, isFontId, fontFamily, fontLoadSpec } from '../core/fonts.js';
 import { dominantColors, suggestPalette, mergePixels } from '../core/palette.js';
 import { samplePhoto, forgetSamples, retainSamples } from './sample.js';
 import { fitCover } from '../core/fit.js';
@@ -36,7 +35,7 @@ import {
   STEPS, FORMATS, BACKGROUNDS, createState, canAdvance, advance, back, goTo,
   addPhotos, takePhoto, setStyle, setFormat, setOption, setText, setFont,
   formatSize, leftOutIndices, leftOutMessage, setFilter, setExportFrame,
-  ALL_STYLES, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
+  ALL_STYLES, COLLAGE_STYLES, CAROUSEL_LIST, SLIDE_COUNTS, setMode, setSlides, setCarouselStyle, carouselStylesFor,
   setAutoPalette, setPalette, effectiveBackground, effectivePalette, setCaption, captionText,
   applySmartCrop, undoSmartCrop, splitBackdrop, setBackdropPhoto,
   toggleFeatured, shufflePhotos, swapInMap, MAX_FEATURED, MSG_MAX_FEATURED,
@@ -46,8 +45,8 @@ import { detectFocus } from './faces.js';
 // Estilos de packs descargables ya instalados (solo datos validados). Las listas de collage y de carrusel
 // añaden los instalados a los incluidos; la búsqueda por id usa todos.
 let installed = { collage: [], carousel: [] };
-const collageStyles = () => [...BUILTIN_STYLES, ...installed.collage];
-const carouselList = () => [...CAROUSEL_STYLES, ...installed.carousel];
+const collageStyles = () => [...COLLAGE_STYLES, ...installed.collage];
+const carouselList = () => [...CAROUSEL_LIST, ...installed.carousel];
 const allStyles = () => [...ALL_STYLES, ...installed.collage, ...installed.carousel];
 const isInstalledId = (id) => installed.collage.some((s) => s.id === id) || installed.carousel.some((s) => s.id === id);
 let styleTab = 'incluidos'; // 'incluidos' | 'nuevos' en el paso Estilo
@@ -138,7 +137,8 @@ function drawOpts(canvas) {
 function fontsInUse() {
   const ids = [state.fonts && state.fonts.title, state.fonts && state.fonts.subtitle];
   const style = styleById(state.styleId);
-  for (const d of (style && Array.isArray(style.decor) ? style.decor : [])) if (d && d.type === 'text') ids.push(d.font);
+  const lists = [style && style.decor, ...Object.values((style && style.layouts) || {}).map((l) => l && l.decor)];
+  for (const list of lists) for (const d of (Array.isArray(list) ? list : [])) if (d && d.type === 'text') ids.push(d.font);
   return ids.filter(isFontId);
 }
 // Si alguna letra aún no ha cargado, la pide y repinta la vista previa al terminar (sin bucles).
@@ -583,7 +583,29 @@ function segmented(label, options, isOn, onPick, cls = '') {
   });
   return seg;
 }
+// Texto de muestra en las miniaturas de estilo cuando aún no hay título: así se ve dónde va y con qué letra.
+const SAMPLE_TEXT = { title: 'Nuestro viaje', subtitle: 'Verano de 2026' };
+const sampleText = () => ({
+  title: (state.text.title || '').trim() ? state.text.title : SAMPLE_TEXT.title,
+  subtitle: (state.text.subtitle || '').trim() ? state.text.subtitle : SAMPLE_TEXT.subtitle,
+});
+// Letras de los textos de unos estilos (y las elegidas): las miniaturas se repintan una vez cuando cargan.
+let cardFontsWait = '';
+function whenCardFontsLoad(list) {
+  const ids = new Set([state.fonts && state.fonts.title, state.fonts && state.fonts.subtitle]);
+  for (const s of list) {
+    for (const l of [s.decor, ...Object.values(s.layouts || {}).map((x) => x && x.decor)]) {
+      for (const d of (Array.isArray(l) ? l : [])) if (d && d.type === 'text') ids.add(d.font);
+    }
+  }
+  const want = [...ids].filter(isFontId);
+  const missing = want.filter((id) => { try { return !document.fonts.check(fontLoadSpec(id)); } catch { return false; } });
+  if (!missing.length || cardFontsWait === missing.join()) return;
+  cardFontsWait = missing.join();
+  ensureFonts(missing).then(() => { if (state.step === 2) { const top = stage.scrollTop; renderStep(); stage.scrollTop = top; } });
+}
 function styleCards(list, format, cardW, cardH) {
+  whenCardFontsLoad(list);
   const ul = el('ul', { class: `styles${isCarousel() ? ' one-col' : ''}` });
   list.forEach((s) => {
     const li = el('li');
@@ -591,11 +613,12 @@ function styleCards(list, format, cardW, cardH) {
     const pv = el('div', { class: 'pv' });
     const c = document.createElement('canvas');
     sizeCanvas(c, cardW, cardH, format);
-    paint(c, s, state.photos, { preview: false, pad: true });
+    paint(c, s, state.photos, { preview: false, pad: true, text: sampleText() });
     drawSeams(c, { numbers: false });
     pv.append(c);
     card.append(pv);
-    const count = isShapeStyle(s) ? 'de 1 a 100 fotos' : `${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}`;
+    let count = isShapeStyle(s) ? 'de 1 a 100 fotos' : `${s.cells.length} ${s.cells.length === 1 ? 'foto' : 'fotos'}`;
+    if (s.backdrop && s.backdrop.source === 'chosen') count += ' y fondo'; // la foto de fondo no ocupa hueco
     card.append(el('div', { class: 'nm' }, `<b>${s.name}</b><i>${count}</i>`));
     card.addEventListener('click', () => go(isCarousel() ? setCarouselStyle(state, s.id, carouselList()) : setStyle(state, s.id, collageStyles())));
     li.append(card);
@@ -627,7 +650,7 @@ function stepEstilo() {
     if (tabs) stage.append(tabs);
     stage.append(segmented('Formato', FORMATS.map((f) => [f, f]), (f) => state.format === f,
       (f) => go(setFormat(state, f, collageStyles()))));
-    const list = (onNuevos ? installed.collage : BUILTIN_STYLES).filter((s) => s.formats.includes(state.format));
+    const list = (onNuevos ? installed.collage : COLLAGE_STYLES).filter((s) => s.formats.includes(state.format));
     if (list.length) stage.append(styleCards(list, state.format, 150, 148));
     else stage.append(emptyNuevos('No hay estilos nuevos para este formato.'));
   } else {
@@ -638,7 +661,7 @@ function stepEstilo() {
     const { w, h } = panoramaSize(state.slides);
     stage.append(el('p', { class: 'note fixed-format' }, `Cada lámina es 4:5 (${w / state.slides} x ${h} px). Las líneas de puntos marcan los cortes.`));
     const maxW = Math.min(window.innerWidth - 48 - 20, 560);
-    const list = carouselStylesFor(state.slides, onNuevos ? installed.carousel : CAROUSEL_STYLES);
+    const list = carouselStylesFor(state.slides, onNuevos ? installed.carousel : CAROUSEL_LIST);
     if (list.length) stage.append(styleCards(list, canvasFormat(), maxW, 150));
     else stage.append(emptyNuevos(`No hay estilos nuevos de ${state.slides} láminas.`));
   }
@@ -757,7 +780,9 @@ function backdropPicker() {
     });
     row.append(b);
   });
-  g.append(row, el('p', { class: 'note' }, 'Esta foto se ve difuminada detrás del collage y no ocupa un hueco.'));
+  g.append(row, el('p', { class: 'note' }, style.backdrop.blur > 0
+    ? 'Esta foto se ve difuminada detrás del collage y no ocupa un hueco.'
+    : 'Esta foto se ve detrás del collage y no ocupa un hueco.'));
   return g;
 }
 function captionGroup() {

@@ -81,12 +81,12 @@ test('pais-colombia y pais-espana usan shape, tres formatos y título great-vibe
   }
 });
 
-test('cada estilo pide sus letras por defecto y trae título, subtítulo y pie', () => {
+test('cada estilo pide sus letras por defecto y trae título, subtítulo y pie (el carrusel, sin pie)', () => {
   for (const s of ALL) {
     for (const f of s.formats) {
       const at = styleAt(s, ...Object.values(formatSize(f, 1080)));
       const slots = texts(at).map((d) => d.slot).sort();
-      assert.deepEqual(slots, ['caption', 'subtitle', 'title'], `${s.id} ${f}`);
+      assert.deepEqual(slots, s.slides ? ['subtitle', 'title'] : ['caption', 'subtitle', 'title'], `${s.id} ${f}`);
       for (const d of texts(at)) assert.ok(d.font === 'serif' || d.font === 'sans' || isFontId(d.font), `${s.id} ${d.slot}`);
       assert.ok(isFontId(title(at).font), `${s.id}: título con letra incluida`);
     }
@@ -140,7 +140,8 @@ function bands(at, W, H) {
     const px = size * W;
     const align = d.align || 'left';
     const x = d.x * W;
-    const room = (align === 'left' ? W - x : align === 'right' ? x : Math.min(x, W - x) * 2) - W * 0.02;
+    let room = (align === 'left' ? W - x : align === 'right' ? x : Math.min(x, W - x) * 2) - W * 0.02;
+    if (d.maxW) room = Math.min(room, d.maxW * W);
     const w = Math.min(room, SAMPLE[d.slot].length * 0.6 * px);
     const x0 = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
     return { slot: d.slot, x0, x1: x0 + w, y0: d.y * H, y1: d.y * H + px * 1.3 };

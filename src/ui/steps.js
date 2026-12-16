@@ -2,6 +2,7 @@
 // estado nuevo; nunca mutan el anterior.
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
+import { INSPIRED_STYLES, INSPIRED_CAROUSEL } from '../styles/inspirados.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
 import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
@@ -14,8 +15,11 @@ export const MSG_MAX_FEATURED = 'Puedes destacar hasta 10 fotos. Quita una para 
 
 export const STEPS = ['Fotos', 'Estilo', 'Ajustes', 'Exportar'];
 export const FORMATS = ['9:16', '4:5', '1:1'];
+// Estilos que trae la app por modo: los 12 incluidos y después los inspirados (mapas, polaroids, marcos...).
+export const COLLAGE_STYLES = [...BUILTIN_STYLES, ...INSPIRED_STYLES];
+export const CAROUSEL_LIST = [...CAROUSEL_STYLES, ...INSPIRED_CAROUSEL];
 // Todos los estilos, para buscar por id (los de carrusel nunca salen en la lista de collages).
-export const ALL_STYLES = [...BUILTIN_STYLES, ...CAROUSEL_STYLES];
+export const ALL_STYLES = [...COLLAGE_STYLES, ...CAROUSEL_LIST];
 export const SLIDE_COUNTS = [2, 3, 4];
 export const CAROUSEL_FORMAT = '4:5';
 export const BACKGROUNDS = ['#EFEBE4', '#E4DED3', '#1E1F22', '#2E3035', '#C8643C'];

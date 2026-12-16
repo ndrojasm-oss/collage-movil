@@ -193,8 +193,9 @@ test('setMode con el mismo modo o un modo desconocido no cambia nada', () => {
   assert.equal(setMode(s, 'otro'), s);
 });
 
-test('ALL_STYLES junta los incluidos y los de carrusel para buscar por id (fuera de aviso incluido)', () => {
-  assert.equal(ALL_STYLES.length, BUILTIN_STYLES.length + CAROUSEL_STYLES.length);
+test('ALL_STYLES junta los incluidos, los inspirados y los de carrusel para buscar por id (fuera de aviso incluido)', async () => {
+  const { INSPIRED_STYLES, INSPIRED_CAROUSEL } = await import('../src/styles/inspirados.js');
+  assert.equal(ALL_STYLES.length, BUILTIN_STYLES.length + CAROUSEL_STYLES.length + INSPIRED_STYLES.length + INSPIRED_CAROUSEL.length);
   const s = setMode(addPhotos(createState(BUILTIN_STYLES), Array.from({ length: 12 }, (_, i) => ph(`f${i}`))), 'carrusel');
   const n = CAROUSEL_STYLES.find((c) => c.id === s.styleId).cells.length;
   assert.deepEqual(leftOutIndices(s, ALL_STYLES), Array.from({ length: 12 - n }, (_, i) => n + i + 1));

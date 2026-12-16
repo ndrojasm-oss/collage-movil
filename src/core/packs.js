@@ -9,6 +9,7 @@ import { validateStyle } from './style.js';
 import { isDecorFont } from './fonts.js';
 import { BUILTIN_STYLES } from '../styles/builtin.js';
 import { CAROUSEL_STYLES } from '../styles/carousel.js';
+import { INSPIRED_STYLES, INSPIRED_CAROUSEL } from '../styles/inspirados.js';
 
 export const INDEX_PATH = 'packs/packs.json';
 export const MAX_PACK_BYTES = 200 * 1024;
@@ -19,32 +20,43 @@ const MAX_DECOR = 32;
 const PACK_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const reservedIds = () => new Set([...BUILTIN_STYLES, ...CAROUSEL_STYLES].map((s) => s.id));
+const reservedIds = () => new Set([...BUILTIN_STYLES, ...CAROUSEL_STYLES, ...INSPIRED_STYLES, ...INSPIRED_CAROUSEL].map((s) => s.id));
 const byteLength = (t) => new TextEncoder().encode(t).length;
+
+const copyCell = (c) => {
+  const cell = { x: c.x, y: c.y, w: c.w, h: c.h };
+  if ('rotate' in c) cell.rotate = c.rotate;
+  if ('radius' in c) cell.radius = c.radius;
+  if (c.fade) cell.fade = { side: c.fade.side, size: c.fade.size };
+  return cell;
+};
+const copyBox = (b) => ({ x: b.x, y: b.y, w: b.w, h: b.h });
+// Solo objetos simples; el renderizador ignora lo desconocido. JSON ida y vuelta: sin prototipos ni funciones.
+// Solo 'serif', 'sans' o ids de FONTS; el resto se descarta aunque validateStyle ya lo rechaza.
+const copyDecor = (list) => list.filter(isObj).slice(0, MAX_DECOR).map((d) => JSON.parse(JSON.stringify(d)))
+  .map((d) => (d.type === 'text' && 'font' in d && !isDecorFont(d.font) ? (({ font, ...rest }) => rest)(d) : d));
 
 /** Copia solo los campos conocidos de un estilo ya validado (nada de campos extra ni decor que no sea objeto). */
 export function sanitizeStyle(s) {
   const out = {
     id: s.id, name: s.name, version: s.version, formats: [...s.formats], background: s.background,
-    cells: s.cells.map((c) => {
-      const cell = { x: c.x, y: c.y, w: c.w, h: c.h };
-      if ('rotate' in c) cell.rotate = c.rotate;
-      if ('radius' in c) cell.radius = c.radius;
-      if (c.fade) cell.fade = { side: c.fade.side, size: c.fade.size };
-      return cell;
-    }),
+    cells: s.cells.map(copyCell),
   };
   if ('slides' in s) out.slides = s.slides;
-  if (s.shape) {
-    const b = s.shape.box;
-    out.shape = { country: s.shape.country, box: { x: b.x, y: b.y, w: b.w, h: b.h } };
-  }
+  if (s.shape) out.shape = { country: s.shape.country, box: copyBox(s.shape.box) };
   if (s.backdrop) out.backdrop = { source: s.backdrop.source, blur: s.backdrop.blur };
-  if (Array.isArray(s.decor)) {
-    // Solo objetos simples; el renderizador ignora lo desconocido. JSON ida y vuelta: sin prototipos ni funciones.
-    out.decor = s.decor.filter(isObj).slice(0, MAX_DECOR).map((d) => JSON.parse(JSON.stringify(d)))
-      // Solo 'serif', 'sans' o ids de FONTS; el resto se descarta aunque validateStyle ya lo rechaza.
-      .map((d) => (d.type === 'text' && 'font' in d && !isDecorFont(d.font) ? (({ font, ...rest }) => rest)(d) : d));
+  if (Array.isArray(s.decor)) out.decor = copyDecor(s.decor);
+  if (isObj(s.layouts)) {
+    // Disposición por formato: solo box, cells y decor, copiados igual que los del estilo.
+    out.layouts = {};
+    for (const [f, o] of Object.entries(s.layouts)) {
+      if (!s.formats.includes(f) || !isObj(o)) continue;
+      const l = {};
+      if (isObj(o.box)) l.box = copyBox(o.box);
+      if (Array.isArray(o.cells)) l.cells = o.cells.map(copyCell);
+      if (Array.isArray(o.decor)) l.decor = copyDecor(o.decor);
+      out.layouts[f] = l;
+    }
   }
   return out;
 }
