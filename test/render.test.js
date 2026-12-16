@@ -564,7 +564,8 @@ function alphaCtx() {
   ctx.save = function () { saved.push(a); save.call(this); };
   ctx.restore = function () { a = saved.pop(); restore.call(this); };
   const draw = ctx.drawImage;
-  ctx.drawImage = function (...args) { draw.apply(this, args); this.calls[this.calls.length - 1].push({ alpha: a }); };
+  // Anota el estado (filtro y alfa) en un solo objeto final, junto al que ya añade filterCtx.
+  ctx.drawImage = function (...args) { draw.apply(this, args); const c = this.calls[this.calls.length - 1]; c[c.length - 1].alpha = a; };
   return ctx;
 }
 

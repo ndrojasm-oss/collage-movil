@@ -5,6 +5,7 @@ import { CAROUSEL_STYLES } from '../styles/carousel.js';
 import { isFilterId, clampIntensity } from './filters.js';
 import { clampView } from './fit.js';
 import { isFontId } from './fonts.js';
+import { MAX_OVERLAYS, clampUnit, clampScale, clampOpacity } from './overlays.js';
 import {
   createState, FONT_SLOTS, FORMATS, SLIDE_COUNTS, CAROUSEL_FORMAT, stylesForFormat, carouselStylesFor,
 } from '../ui/steps.js';
@@ -48,6 +49,9 @@ export function serializeState(state) {
     fonts: s.fonts ? { ...s.fonts } : {},
     backdropPhotoId: s.backdropPhotoId ?? null,
     caption: s.caption ? { enabled: !!s.caption.enabled, place: s.caption.place } : undefined,
+    overlays: (Array.isArray(s.overlays) ? s.overlays : []).map((o) => ({
+      id: o.id, width: o.width, height: o.height, x: o.x, y: o.y, scale: o.scale, opacity: o.opacity,
+    })),
     photos: (s.photos || []).map((p) => {
       const out = { id: p.id, width: p.width, height: p.height };
       if (typeof p.name === 'string') out.name = p.name;
@@ -63,8 +67,9 @@ export function serializeState(state) {
  * Estado a partir de datos guardados y las fotos ya cargadas (con bitmap, mismos ids).
  * Tolera datos viejos, incompletos o con estilos, filtros y modos que ya no existen:
  * lo que falta o no vale toma el valor por defecto y los campos desconocidos se ignoran.
+ * `overlays`: sellos ya decodificados ({ id, bitmap, width, height }); su posición sale de data.overlays. Proyecto antiguo -> [].
  */
-export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = CAROUSEL_STYLES) {
+export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = CAROUSEL_STYLES, overlays = []) {
   const d = isObj(data) ? data : {};
   const base = createState(builtin);
   let state = { ...base, step: 3 };
@@ -120,6 +125,17 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
   }
   for (const p of byId.values()) out.push(p); // fotos sin datos: se conservan al final
   state.photos = out;
+  const ovMeta = new Map((Array.isArray(d.overlays) ? d.overlays : []).filter((m) => isObj(m) && m.id != null).map((m) => [m.id, m]));
+  const ovById = new Map((Array.isArray(overlays) ? overlays : []).filter((o) => o && o.id != null && o.bitmap).map((o) => [o.id, o]));
+  const ovOut = [];
+  for (const m of ovMeta.values()) {
+    const o = ovById.get(m.id);
+    if (!o) continue;
+    ovById.delete(m.id);
+    ovOut.push({ ...o, x: clampUnit(m.x), y: clampUnit(m.y), scale: clampScale(m.scale), opacity: clampOpacity(m.opacity) });
+  }
+  for (const o of ovById.values()) ovOut.push({ ...o, x: 0.5, y: 0.5, scale: 0.35, opacity: 1 }); // sin datos: valores por defecto
+  state.overlays = ovOut.slice(0, MAX_OVERLAYS);
   state.backdropPhotoId = typeof d.backdropPhotoId === 'string' && out.some((p) => p.id === d.backdropPhotoId) ? d.backdropPhotoId : null;
   return state;
 }
@@ -184,6 +200,21 @@ export async function decodeProjectPhotos(stored, metaById, decode) {
     throw new ProjectStoreError('No se pudieron abrir las fotos de este collage. Puede que estén dañadas.', 'fotos');
   }
   return { photos, failed };
+}
+
+/**
+ * Decodifica los sellos guardados con `decode(blob)`. Uno roto se salta y se cuenta (no impide abrir el proyecto).
+ */
+export async function decodeProjectOverlays(stored, decode) {
+  const overlays = [];
+  let failed = 0;
+  for (const o of stored || []) {
+    try {
+      const bitmap = await decode(o.blob);
+      overlays.push({ id: o.id, bitmap, width: bitmap.width, height: bitmap.height });
+    } catch { failed++; }
+  }
+  return { overlays, failed };
 }
 
 /**
@@ -263,7 +294,7 @@ export function newPhotoId() {
 }
 
 /**
- * Almacén de proyectos. Cada proyecto: { id, name, updatedAt, data, thumb: Blob, photos: [{ id, blob }] }.
+ * Almacén de proyectos. Cada proyecto: { id, name, updatedAt, data, thumb: Blob, photos: [{ id, blob }], overlays?: [{ id, blob }] }.
  * Los datos y la miniatura van en 'projects'; cada foto en 'blobs' con clave `${proyecto}/${foto}`.
  * Escribir es una sola transacción: si falla (cuota), el proyecto anterior queda intacto.
  */
@@ -347,18 +378,22 @@ const safe = (fn, fail) => (...a) => { try { fn(...a); } catch (e) { fail(e); } 
           const r = req.result;
           if (!r) { set(null); return; }
           const photos = [];
+          const overlays = [];
           const keys = r.photoKeys || [];
-          const done = () => set({ id: r.id, name: r.name, updatedAt: r.updatedAt, data: r.data, thumb: r.thumb || null, photos: photos.filter(Boolean) });
-          if (!keys.length) { done(); return; }
-          let left = keys.length;
-          keys.forEach((k, i) => {
+          const okeys = r.overlayKeys || [];
+          const done = () => set({ id: r.id, name: r.name, updatedAt: r.updatedAt, data: r.data, thumb: r.thumb || null, photos: photos.filter(Boolean), overlays: overlays.filter(Boolean) });
+          let left = keys.length + okeys.length;
+          if (!left) { done(); return; }
+          const fetchInto = (list, target) => list.forEach((k, i) => {
             const b = blobs.get(k.key);
             onFail(b, fail);
             b.onsuccess = () => {
-              if (b.result) photos[i] = { id: k.id, blob: b.result.blob };
+              if (b.result) target[i] = { id: k.id, blob: b.result.blob };
               if (--left === 0) done();
             };
           });
+          fetchInto(keys, photos);
+          fetchInto(okeys, overlays);
         }, fail);
       });
     },
@@ -366,17 +401,21 @@ const safe = (fn, fail) => (...a) => { try { fn(...a); } catch (e) { fail(e); } 
       const p = project || {};
       const id = p.id;
       const photoKeys = (p.photos || []).map((x) => ({ id: x.id, key: `${id}/${x.id}` }));
+      // Los sellos van en el mismo almacén de blobs con la clave `${proyecto}/ov-${sello}` (sin cambiar el esquema).
+      const overlayKeys = (p.overlays || []).map((x) => ({ id: x.id, key: `${id}/ov-${x.id}` }));
       const record = {
         id, name: p.name, updatedAt: Number.isFinite(p.updatedAt) ? p.updatedAt : Date.now(),
-        data: p.data, thumb: p.thumb || null, photoKeys,
+        data: p.data, thumb: p.thumb || null, photoKeys, overlayKeys,
       };
       await run('readwrite', ({ projects, blobs }, set, fail) => {
         const old = projects.get(id);
         onFail(old, fail);
         old.onsuccess = safe(() => {
-          const keep = new Set(photoKeys.map((k) => k.key));
-          ((old.result && old.result.photoKeys) || []).forEach((k) => { if (!keep.has(k.key)) blobs.delete(k.key); });
+          const keep = new Set([...photoKeys, ...overlayKeys].map((k) => k.key));
+          const prev = old.result || {};
+          [...(prev.photoKeys || []), ...(prev.overlayKeys || [])].forEach((k) => { if (!keep.has(k.key)) blobs.delete(k.key); });
           (p.photos || []).forEach((x, i) => onFail(blobs.put({ key: photoKeys[i].key, blob: x.blob }), fail));
+          (p.overlays || []).forEach((x, i) => onFail(blobs.put({ key: overlayKeys[i].key, blob: x.blob }), fail));
           onFail(projects.put(record), fail);
         }, fail);
       });
@@ -387,7 +426,8 @@ const safe = (fn, fail) => (...a) => { try { fn(...a); } catch (e) { fail(e); } 
         const r = projects.get(id);
         onFail(r, fail);
         r.onsuccess = safe(() => {
-          ((r.result && r.result.photoKeys) || []).forEach((k) => blobs.delete(k.key));
+          const rec = r.result || {};
+          [...(rec.photoKeys || []), ...(rec.overlayKeys || [])].forEach((k) => blobs.delete(k.key));
           projects.delete(id);
         }, fail);
       });

@@ -63,7 +63,7 @@ test('removeOverlay quita solo ese sello', () => {
 
 test('overlayRect usa scale como ancho relativo y mantiene la proporción', () => {
   const r = overlayRect(ov('a', { x: 0.5, y: 0.5, scale: 0.4 }), 1000, 2000);
-  assert.deepEqual(r, { x: 300, y: 950, w: 400, h: 200 });
+  assert.deepEqual(r, { x: 300, y: 900, w: 400, h: 200 });
 });
 
 test('hitOverlay devuelve el de más arriba primero', () => {

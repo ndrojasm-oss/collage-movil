@@ -29,10 +29,14 @@
 // vista previa y la exportación dan el mismo resultado y ctx.filter nunca se
 // asigna por foto. Los marcadores solo de vista previa (celdas vacías y sus marcos)
 // se dibujan DESPUÉS, sin filtro, para que no se tiñan.
+// opts.overlays: sellos (imágenes con transparencia) { bitmap, width, height, x, y, scale, opacity } que se dibujan
+// DESPUÉS del filtro y de la decoración, con globalAlpha = opacity, así que el filtro nunca los tiñe; van antes de
+// los marcadores de vista previa. Coordenadas relativas al lienzo entero (en carrusel, a la franja, que luego se corta).
 // Una celda vacía solo muestra un marcador sutil si opts.preview; nunca al exportar.
 import { computeCells } from '../core/style.js';
 import { fitCover } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
+import { overlayRect } from '../core/overlays.js';
 import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
 
 // Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
@@ -251,12 +255,29 @@ function drawLayer(ctx, style, photos, opts, part) {
   ctx.restore();
 }
 
+// Sellos encima de todo el contenido: sin filtro y con su propia opacidad. Lo malformado se ignora.
+function drawOverlays(ctx, overlays, W, H) {
+  if (!Array.isArray(overlays)) return;
+  for (const o of overlays) {
+    if (!o || !o.bitmap || !(o.width > 0) || !(o.height > 0) || !isNum(o.x) || !isNum(o.y) || !(isNum(o.scale) && o.scale > 0)) continue;
+    const r = overlayRect(o, W, H);
+    ctx.save();
+    ctx.globalAlpha = isNum(o.opacity) ? Math.min(1, Math.max(0, o.opacity)) : 1;
+    ctx.drawImage(o.bitmap, r.x, r.y, r.w, r.h);
+    ctx.restore();
+  }
+}
+const hasOverlays = (opts) => Array.isArray(opts.overlays) && opts.overlays.length > 0;
+
 export function renderCollage(ctx, style, photos, opts) {
   opts = opts || {};
   const { id, intensity } = normalizeFilter(opts.filter);
   const css = filterCss(id, intensity);
   if (css === 'none') {
-    drawLayer(ctx, style, photos, opts, 'all');
+    if (!hasOverlays(opts)) { drawLayer(ctx, style, photos, opts, 'all'); return; }
+    drawLayer(ctx, style, photos, opts, 'content');
+    drawOverlays(ctx, opts.overlays, opts.width, opts.height);
+    if (opts.preview) drawLayer(ctx, style, photos, opts, 'markers');
     return;
   }
 
@@ -266,7 +287,10 @@ export function renderCollage(ctx, style, photos, opts) {
   } catch { layer = null; }
   const lctx = layer && layer.getContext && layer.getContext('2d');
   if (!lctx) { // sin lienzo intermedio: mejor el collage sin filtro que ninguno
-    drawLayer(ctx, style, photos, opts, 'all');
+    if (!hasOverlays(opts)) { drawLayer(ctx, style, photos, opts, 'all'); return; }
+    drawLayer(ctx, style, photos, opts, 'content');
+    drawOverlays(ctx, opts.overlays, opts.width, opts.height);
+    if (opts.preview) drawLayer(ctx, style, photos, opts, 'markers');
     return;
   }
 
@@ -275,6 +299,7 @@ export function renderCollage(ctx, style, photos, opts) {
   ctx.filter = css;
   ctx.drawImage(layer, 0, 0);
   ctx.restore();
+  drawOverlays(ctx, opts.overlays, opts.width, opts.height);
   if (opts.preview) drawLayer(ctx, style, photos, opts, 'markers');
   layer.width = 0; // libera la memoria del lienzo intermedio cuanto antes
 }

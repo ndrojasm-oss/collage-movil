@@ -35,6 +35,7 @@ export function createState(styles = BUILTIN_STYLES) {
     text: { title: '', subtitle: '' },
     fonts: {},          // letra elegida por ranura ({ title?, subtitle? }); vacío = la del estilo
     caption: { enabled: false, place: '' }, // pie con fecha y lugar (opcional)
+    overlays: [],       // sellos: imágenes encima del collage (no son fotos; ver core/overlays.js)
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
 }
