@@ -6,9 +6,13 @@ import { panoramaSize, sliceRects } from '../core/carousel.js';
 import { loadPhoto, downscaleSize } from '../core/photos.js';
 import {
   createProjectStore, serializeState, restoreState, storageErrorMessage, newProjectId, newPhotoId, MAX_PHOTO_SIDE, THUMB_SIDE,
-  ProjectStoreError, createSaveQueue, releaseWhenSaved, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos,
+  ProjectStoreError, createSaveQueue, releaseWhenSaved, hasWorkToSave, createAutosaver, createPersistRequester, projectAfterDelete, decodeProjectPhotos, decodeProjectOverlays,
 } from '../core/projects.js';
 import { readPhotoDate } from '../core/exifdate.js';
+import {
+  MAX_OVERLAYS, MSG_MAX_OVERLAYS, OVERLAY_MAX_SIDE, loadOverlay, newOverlay, addOverlay, moveOverlay, scaleOverlay,
+  setOverlayOpacity, removeOverlay, hitOverlay,
+} from '../core/overlays.js';
 import { renderCollage, releaseBackdrop, clearBackdropCache } from './render.js';
 import { ensureFonts } from './fonts.js';
 import { FONTS, isFontId, fontFamily } from '../core/fonts.js';
@@ -81,6 +85,8 @@ const canvasFormat = () => (isCarousel() ? `${state.slides * 4}:5` : state.forma
 function releasePhotos(photos) {
   (photos || []).forEach((p) => { if (p && p.bitmap && p.bitmap.close) p.bitmap.close(); });
 }
+// Los sellos se cierran como las fotos; si hay un guardado pendiente aún pueden hacer falta para codificarlos.
+function releaseOverlays(list) { releasePhotos(list); }
 function leftOutNotice() {
   const msg = leftOutMessage(leftOutIndices(state, allStyles()));
   return msg ? el('p', { class: 'warn', role: 'status' }, msg) : null;
@@ -113,6 +119,7 @@ function drawOpts(canvas) {
     palette: effectivePalette(state) || undefined,
     filter: state.filter, text: state.text, fonts: state.fonts,
     caption: isCarousel() ? '' : captionText(state, allStyles()),
+    overlays: state.overlays,
   };
 }
 // Letras incluidas que el collage actual puede usar: las elegidas y las de los textos del estilo.
@@ -253,6 +260,8 @@ function attachGestures(canvas) {
   const two = () => [...pointers.values()].slice(0, 2);
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const ovPad = () => 10 * Math.max(1, canvas.width / 340); // margen táctil de los sellos pequeños
+  const ovHit = (p) => hitOverlay(state.overlays, p.x, p.y, canvas.width, canvas.height, ovPad());
   const setView = (view) => { state = { ...state, photos: setPhotoView(state.photos, cellPhotoIdx()[g.cell], view) }; schedulePreview(); };
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -260,6 +269,14 @@ function attachGestures(canvas) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const p = pos(e);
     if (pointers.size === 0) {
+      // Un toque que empieza sobre un sello (el de más arriba primero) mueve o escala ese sello; fuera de ellos, todo sigue igual.
+      const oi = ovHit(p);
+      if (oi >= 0) {
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, p);
+        g = { mode: 'ov', cell: -1, ovId: state.overlays[oi].id, last: p };
+        return;
+      }
       const idx = hitCell(previewCells(canvas), p.x, p.y);
       if (idx < 0 || idx >= cellPhotoIdx().length) return; // celda vacía o fuera: nada que mover
       canvas.setPointerCapture(e.pointerId);
@@ -273,6 +290,11 @@ function attachGestures(canvas) {
         if (navigator.vibrate) navigator.vibrate(12);
         schedulePreview();
       }, LONG_PRESS_MS);
+    } else if (pointers.size === 1 && g.mode === 'ov') {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, p);
+      const [a, b] = two();
+      g.mode = 'ovpinch'; g.lastDist = dist(a, b); g.lastMid = mid(a, b);
     } else if (pointers.size === 1 && (g.mode === 'pending' || g.mode === 'pan')) {
       canvas.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, p);
@@ -285,6 +307,21 @@ function attachGestures(canvas) {
     if (!pointers.has(e.pointerId)) return;
     const p = pos(e);
     pointers.set(e.pointerId, p);
+    if (g.mode === 'ov') {
+      state = moveOverlay(state, g.ovId, (p.x - g.last.x) / canvas.width, (p.y - g.last.y) / canvas.height);
+      g.last = p;
+      schedulePreview(false);
+      return;
+    }
+    if (g.mode === 'ovpinch') {
+      const [a, b] = two();
+      const m = mid(a, b), dd = dist(a, b);
+      const ratio = g.lastDist > 0 && dd > 0 ? dd / g.lastDist : 1;
+      state = moveOverlay(scaleOverlay(state, g.ovId, ratio), g.ovId, (m.x - g.lastMid.x) / canvas.width, (m.y - g.lastMid.y) / canvas.height);
+      g.lastDist = dd; g.lastMid = m;
+      schedulePreview(false);
+      return;
+    }
     const cells = previewCells(canvas);
     const photo = state.photos[cellPhotoIdx()[g.cell]];
     if (g.mode === 'pending') {
@@ -317,7 +354,11 @@ function attachGestures(canvas) {
   const finish = (e) => {
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
-    if (g.mode === 'drag') {
+    if (g.mode === 'ovpinch' && pointers.size === 1) {
+      g.mode = 'ov'; g.last = [...pointers.values()][0];
+    } else if (g.mode === 'ov' || g.mode === 'ovpinch') {
+      if (pointers.size === 0) reset();
+    } else if (g.mode === 'drag') {
       const to = dragOverlay ? dragOverlay.to : -1;
       const from = g.cell;
       if (to >= 0 && to !== from) {
@@ -785,6 +826,84 @@ function smartCropGroup() {
   g.append(row, msg);
   return g;
 }
+// Sellos: imágenes encima del collage (PNG con transparencia, marcas de agua, pegatinas). Hasta 3.
+function overlaysGroup() {
+  const g = el('div', { class: 'group overlays', id: 'overlays-group' }, '<div class="lbl">Imágenes encima</div>');
+  const full = state.overlays.length >= MAX_OVERLAYS;
+  const add = el('button', { type: 'button', class: 'btn btn-quiet ov-add', id: 'ov-add' }, full ? MSG_MAX_OVERLAYS : `${icon('plus')}<span>Añadir imagen encima</span>`);
+  add.disabled = full;
+  const input = el('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', id: 'ov-input', 'aria-label': 'Elegir imagen para poner encima' });
+  add.addEventListener('click', () => input.click());
+  const msg = el('p', { class: 'note', id: 'ov-msg', role: 'status', 'aria-live': 'polite' }, '');
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    add.disabled = true;
+    msg.textContent = 'Cargando imagen…';
+    const ctx = { token: workToken };
+    try {
+      const img = await loadOverlay(file, OVERLAY_MAX_SIDE);
+      if (ctx.token !== workToken) { img.bitmap.close?.(); return; } // mientras tanto se abrió otro proyecto
+      const scale = isCarousel() ? 0.3 / state.slides : 0.35;
+      const r = addOverlay(state, newOverlay({ id: newPhotoId(), ...img }, { x: 0.5, y: 0.5, scale, opacity: 1 }));
+      if (r.rejected) { img.bitmap.close?.(); msg.textContent = r.message; add.disabled = false; return; }
+      state = r.state;
+      const top = stage.scrollTop;
+      renderStep();
+      stage.scrollTop = top;
+    } catch (e) {
+      msg.textContent = 'No se pudo abrir esa imagen. Prueba con otra (PNG, WebP o JPG).';
+      add.disabled = state.overlays.length >= MAX_OVERLAYS;
+    }
+  });
+  g.append(add, input);
+  if (state.overlays.length) {
+    const ul = el('ul', { class: 'ov-list' });
+    state.overlays.forEach((o, i) => {
+      const li = el('li', { class: 'ov-item', 'data-overlay': o.id });
+      const th = el('span', { class: 'ov-thumb' });
+      const c = document.createElement('canvas');
+      c.width = 96; c.height = 96;
+      const gc = c.getContext('2d');
+      const k = Math.min(96 / o.width, 96 / o.height);
+      gc.drawImage(o.bitmap, (96 - o.width * k) / 2, (96 - o.height * k) / 2, o.width * k, o.height * k);
+      th.append(c);
+      const pct = () => Math.round(o.opacity * 100);
+      const cur = () => state.overlays.find((x) => x.id === o.id) || o;
+      const rid = `ov-op-${i}`;
+      const lab = el('label', { for: rid }, 'Transparencia');
+      const out = el('output', { id: `ov-out-${i}` }, `${pct()} %`);
+      lab.append(out);
+      const range = el('input', { type: 'range', id: rid, min: 10, max: 100, step: 1, value: pct() });
+      range.addEventListener('input', () => {
+        state = setOverlayOpacity(state, o.id, Number(range.value) / 100);
+        out.textContent = `${Math.round(cur().opacity * 100)} %`;
+        schedulePreview(false);
+      });
+      const rm = el('button', { type: 'button', class: 'btn btn-quiet ov-rm', 'aria-label': `Quitar imagen ${i + 1}` }, 'Quitar');
+      rm.addEventListener('click', () => {
+        const gone = cur();
+        state = removeOverlay(state, o.id);
+        releaseWhenSaved(saveQueue, () => releaseOverlays([gone])); // un guardado en curso aún puede necesitarla
+        blobCache.delete(o.id);
+        const top = stage.scrollTop;
+        renderStep();
+        stage.scrollTop = top;
+      });
+      const body = el('div', { class: 'ov-body' });
+      body.append(lab, range);
+      li.append(th, body, rm);
+      ul.append(li);
+    });
+    g.append(ul);
+    g.append(el('p', { class: 'note' }, 'Arrastra para moverla y pellizca para cambiar su tamaño'));
+  } else {
+    g.append(el('p', { class: 'note' }, 'Pon un sello, una marca o un PNG con fondo transparente encima del collage. No lo afecta el filtro.'));
+  }
+  g.append(msg);
+  return g;
+}
 function stepAjustes() {
   const wrap = el('div', { class: 'preview-wrap' });
   const c = el('canvas', { id: 'preview', 'aria-label': 'Vista previa del collage' });
@@ -804,6 +923,7 @@ function stepAjustes() {
   stage.append(textFields());
   stage.append(fontPickers());
   if (!isCarousel()) stage.append(captionGroup());
+  stage.append(overlaysGroup());
   stage.append(filterRow());
   const notice = leftOutNotice();
   if (notice) stage.append(notice);
@@ -911,6 +1031,19 @@ function notify(message, kind = 'info') {
   toastTimer = setTimeout(() => t.classList.remove('is-on'), kind === 'error' ? 9000 : 3200);
 }
 
+// El sello se guarda como PNG (conserva la transparencia), con 1024 px de lado mayor como máximo.
+async function overlayBlob(o) {
+  const hit = blobCache.get(o.id);
+  if (hit) return hit;
+  const { w, h } = downscaleSize(o.width, o.height, OVERLAY_MAX_SIDE);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(o.bitmap, 0, 0, w, h);
+  const blob = await toBlob(c, 'image/png');
+  c.width = 0; c.height = 0;
+  blobCache.set(o.id, blob);
+  return blob;
+}
 async function photoBlob(photo) {
   const hit = blobCache.get(photo.id);
   if (hit) return hit;
@@ -945,9 +1078,11 @@ function saveProject(snap) {
     const id = project.id || newProjectId();
     const photos = [];
     for (const p of snap.photos) photos.push({ id: p.id, blob: await photoBlob(p) });
+    const overlays = [];
+    for (const o of snap.overlays || []) overlays.push({ id: o.id, blob: await overlayBlob(o) });
     const thumb = await thumbBlob(snap);
     const name = (snap.text.title || '').trim() || project.name || `Collage ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
-    await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos });
+    await store.put({ id, name, updatedAt: Date.now(), data: serializeState(snap), thumb, photos, overlays });
     project = { id, name };
     requestPersist();
   });
@@ -981,6 +1116,7 @@ function dropCurrent() {
   workToken++;
   forgetSamples(state.photos.map((p) => p.id));
   releasePhotos(state.photos);
+  releaseOverlays(state.overlays);
   clearBackdropCache();
   blobCache = new Map();
   paletteKey = '';
@@ -1074,23 +1210,28 @@ async function openProject(id, actions) {
   const reenable = () => actions.querySelectorAll('button').forEach((b) => { b.disabled = false; });
   if (!(await flushCurrent())) { reenable(); return; }
   let decoded = [];
+  let decodedOv = [];
   try {
     const rec = await store.get(id);
     if (!rec) throw new ProjectStoreError('Ese collage ya no está guardado.', 'no-existe');
     const meta = new Map(((rec.data && Array.isArray(rec.data.photos)) ? rec.data.photos : []).filter((m) => m && m.id != null).map((m) => [m.id, m]));
     const res = await decodeProjectPhotos(rec.photos, meta, (blob) => createImageBitmap(blob));
     decoded = res.photos;
+    const ovRes = await decodeProjectOverlays(rec.overlays, (blob) => createImageBitmap(blob));
+    decodedOv = ovRes.overlays;
     await packsReady; // los estilos instalados deben estar cargados para reconocer los de un pack
-    const next = restoreState(rec.data, decoded, collageStyles(), carouselList());
+    const next = restoreState(rec.data, decoded, collageStyles(), carouselList(), decodedOv);
     dropCurrent();
     styleTab = isInstalledId(next.styleId) ? 'nuevos' : 'incluidos';
-    blobCache = new Map(rec.photos.map((ph) => [ph.id, ph.blob]));
+    blobCache = new Map([...rec.photos, ...(rec.overlays || [])].map((ph) => [ph.id, ph.blob]));
     project = { id: rec.id, name: rec.name };
     state = next.photos.length ? next : { ...next, step: 1 };
     leaveProjects();
+    if (ovRes.failed) notify(`No se pudo abrir ${ovRes.failed === 1 ? '1 imagen encima' : `${ovRes.failed} imágenes encima`} de este collage; el resto sí. Si lo guardas de nuevo, se perderá.`, 'error');
     if (res.failed) notify(`No se pudo abrir ${res.failed === 1 ? '1 foto' : `${res.failed} fotos`} de este collage; el resto sí. Si lo guardas de nuevo, esas fotos se perderán.`, 'error');
   } catch (e) {
     releasePhotos(decoded);
+    releaseOverlays(decodedOv);
     notify(storageErrorMessage(e), 'error');
     reenable();
   }
@@ -1112,7 +1253,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('pagehide', autosaveNow);
 $('#btn-projects').addEventListener('click', () => (inProjects ? leaveProjects() : showProjects()));
 // Los bitmaps se cierran al descargar la página, pero no antes de que termine un guardado que aún los necesita.
-window.addEventListener('pagehide', (e) => { if (!e.persisted) { const photos = state.photos; releaseWhenSaved(saveQueue, () => releasePhotos(photos)); } });
+window.addEventListener('pagehide', (e) => { if (!e.persisted) { const photos = state.photos; const ovs = state.overlays; releaseWhenSaved(saveQueue, () => { releasePhotos(photos); releaseOverlays(ovs); }); } });
 
 /* ---------- Arranque ---------- */
 renderChrome();
