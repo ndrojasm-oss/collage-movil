@@ -581,3 +581,50 @@ test('un proyecto restaurado abre en Ajustes (paso 3)', async () => {
   const { restoreState } = await import('../src/core/projects.js');
   assert.equal(restoreState({ styleId: BUILTIN_STYLES[0].id }, [ph('a')], BUILTIN_STYLES).step, 3);
 });
+
+/* ---------- Giro de cada foto ---------- */
+import { setPhotoRotation, straightenPhoto, resetPhotoView, selectPhoto, applySmartCrop, undoSmartCrop } from '../src/ui/steps.js';
+
+test('setPhotoRotation, straightenPhoto y resetPhotoView cambian solo esa foto', () => {
+  const s0 = addPhotos(createState(BUILTIN_STYLES), [
+    { id: 'a', width: 400, height: 300, view: { zoom: 2, panX: 0.3, panY: 0 } }, { id: 'b', width: 400, height: 300 },
+  ]);
+  assert.equal(s0.selectedPhotoId, null);
+  const s1 = setPhotoRotation(s0, 'a', 12);
+  assert.deepEqual(s1.photos[0].view, { zoom: 2, panX: 0.3, panY: 0, rotate: 12 });
+  assert.equal(s1.photos[1], s0.photos[1]);
+  assert.equal(s0.photos[0].view.rotate, undefined); // no muta
+  assert.equal(setPhotoRotation(s0, 'b', 200).photos[1].view.rotate, -160);
+  assert.equal(setPhotoRotation(s0, 'b', 180).photos[1].view.rotate, 180);
+  assert.equal(setPhotoRotation(s0, 'zz', 10), s0);
+  const s2 = straightenPhoto(s1, 'a');
+  assert.deepEqual(s2.photos[0].view, { zoom: 2, panX: 0.3, panY: 0 });
+  const s3 = resetPhotoView(s1, 'a');
+  assert.equal(s3.photos[0].view, undefined);
+  assert.equal(resetPhotoView(s0, 'zz'), s0);
+});
+
+test('selectPhoto: selección solo de interfaz; se limpia al quitar la foto', () => {
+  let s = addPhotos(createState(BUILTIN_STYLES), [{ id: 'a', width: 1, height: 1 }]);
+  s = selectPhoto(s, 'a');
+  assert.equal(s.selectedPhotoId, 'a');
+  assert.equal(selectPhoto(s, 'nada').selectedPhotoId, null);
+  assert.equal(selectPhoto(s, null).selectedPhotoId, null);
+  assert.equal(removePhoto(s, 'a').selectedPhotoId, null);
+});
+
+test('Corte inteligente y su Deshacer conservan el giro', () => {
+  const s = addPhotos(createState(BUILTIN_STYLES), [
+    { id: 'a', width: 4000, height: 3000, view: { zoom: 1.5, panX: 0.2, panY: 0, rotate: 25 } },
+    { id: 'b', width: 4000, height: 3000, view: { zoom: 1, panX: 0, panY: 0, rotate: -90 } },
+  ]);
+  const cells = [{ w: 400, h: 600 }, { w: 400, h: 600 }];
+  const r = applySmartCrop(s, [{ x: 0.02, y: 0.4, w: 0.1, h: 0.15 }, null], cells);
+  assert.equal(r.photos[0].view.rotate, 25);
+  assert.notEqual(r.photos[0].view.panX, 0.2);
+  const r2 = applySmartCrop(setPhotoRotation(r, 'a', 40), [{ x: 0.5, y: 0.4, w: 0.1, h: 0.15 }, null], cells);
+  assert.equal(r2.photos[0].view.rotate, 40);
+  const u = undoSmartCrop(r2);
+  assert.deepEqual(u.photos[0].view, { zoom: 1.5, panX: 0.2, panY: 0, rotate: 25 });
+  assert.equal(u.photos[1].view.rotate, -90);
+});
