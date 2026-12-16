@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { focusToView, saliencyFocus, unionBox } from '../src/core/smartcrop.js';
+import { focusToView, saliencyFocus, unionBox, expandFace } from '../src/core/smartcrop.js';
 import { fitCover } from '../src/core/fit.js';
 import { detectFocus } from '../src/ui/faces.js';
 
@@ -69,4 +69,38 @@ test('detectFocus sin FaceDetector devuelve un foco por saliencia o null sin lan
   globalThis.window = { FaceDetector: class { constructor() { throw new Error('no'); } } };
   assert.equal(await detectFocus({ width: 10, height: 10 }), null);
   delete globalThis.window;
+});
+
+test('una cara pequena se amplia a cabeza y hombros y cabe en el recorte con zoom <= 2.5', () => {
+  const face = { x: 0.4, y: 0.3, w: 0.05, h: 0.0833, source: 'face' }; // 200x250 px en 4000x3000
+  const head = expandFace(face);
+  assert.ok(head.y < face.y && head.y + head.h > face.y + face.h * 2.4, 'sube y baja');
+  assert.ok(head.x < face.x && head.x + head.w > face.x + face.w);
+  const v = focusToView(face, 4000, 3000, cell);
+  assert.ok(v.zoom <= 2.5 + 1e-9);
+  assert.ok(inside(head, fitCover(4000, 3000, cell, v), 4000, 3000));
+});
+
+test('expandFace se recorta a 0..1', () => {
+  const b = expandFace({ x: 0, y: 0.9, w: 0.1, h: 0.1 });
+  assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= 1 + 1e-9 && b.y + b.h <= 1 + 1e-9);
+});
+
+test('saliencia: un pixel brillante aislado no pasa de zoom 2 (o da null)', () => {
+  const img = pixels(64, 64, (x, y) => (x === 50 && y === 50 ? [255, 255, 255] : [100, 100, 100]));
+  const f = saliencyFocus(img);
+  if (f) {
+    assert.ok(f.w >= 0.45 - 1e-9 && f.h >= 0.45 - 1e-9);
+    assert.ok(focusToView(f, 4000, 3000, cell).zoom <= 2 + 1e-9);
+  }
+});
+
+test('saliencia: foco de esquina con caja minima del 45% sigue desplazando la vista', () => {
+  const img = pixels(64, 64, (x, y) => (x > 6 && x < 22 && y > 6 && y < 24 ? [220, 40, 40] : [90, 90, 95]));
+  const f = saliencyFocus(img);
+  assert.equal(f.source, 'saliency');
+  assert.ok(f.w >= 0.45 - 1e-9 && f.h >= 0.45 - 1e-9);
+  const v = focusToView(f, 4000, 3000, cell);
+  assert.ok(v.zoom <= 2 + 1e-9);
+  assert.ok(v.panX < -0.2, `panX ${v.panX}`);
 });

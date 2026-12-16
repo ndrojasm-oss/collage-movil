@@ -282,3 +282,15 @@ test('applySmartCrop cambia solo las vistas y se puede deshacer', async () => {
   // fuera de celdas no se toca
   assert.equal(applySmartCrop(s, foci, cells.slice(0, 1)).photos[2].view, undefined);
 });
+
+test('una segunda pulsacion conserva las vistas originales para deshacer', async () => {
+  const { applySmartCrop, undoSmartCrop } = await import('../src/ui/steps.js');
+  const orig = { zoom: 1.5, panX: 0.2, panY: 0 };
+  const s = addPhotos(createState(BUILTIN_STYLES), [{ id: 'a', width: 4000, height: 3000, view: orig }, { id: 'b', width: 4000, height: 3000 }]);
+  const cells = [{ w: 400, h: 600 }, { w: 400, h: 600 }];
+  const r1 = applySmartCrop(s, [{ x: 0.02, y: 0.4, w: 0.1, h: 0.15 }, null], cells);
+  const r2 = applySmartCrop(r1, [{ x: 0.8, y: 0.4, w: 0.1, h: 0.15 }, { x: 0.5, y: 0.5, w: 0.1, h: 0.1 }], cells);
+  const u = undoSmartCrop(r2);
+  assert.deepEqual(u.photos[0].view, orig);
+  assert.equal(u.photos[1].view, undefined);
+});
