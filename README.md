@@ -4,6 +4,18 @@ Una app para crear collages con tus propias fotos desde el móvil. Eliges las fo
 
 **Privacidad:** tus fotos nunca salen del teléfono. No se suben a ningún servidor; todo se procesa en el propio dispositivo. Lo único que la app descarga de internet son los packs de estilos, que son pequeños archivos de texto (sin imágenes).
 
+## Qué puedes hacer
+
+- **Estilos nuevos inspirados en láminas impresas**: Mapa de Colombia, Mapa de España, Uno y cuatro, Tres verticales, Fila con firma, Recuerdo difuminado, Trofeo, Marco sobre su fondo, Polaroids sobre foto y, en el carrusel, Polaroids que cruzan (2 y 3 láminas). Salen en el paso **Estilo** después de los de siempre. Cada uno trae su letra; si no has escrito título, la miniatura muestra "Nuestro viaje" para que veas dónde va.
+- **Letras bonitas**: en **Ajustes** eliges la letra del título y la del subtítulo entre 12 (Elegante, Firma, Fina, Manuscrita, Alegre, Retro, Pincel, Rotulador, Libreta, Cartel, Revista y Titular). Vienen dentro de la app, así que funcionan sin conexión. Un título largo se hace más pequeño para caber; nunca se corta.
+- **Mapas de Colombia y España**: caben de 1 a 100 fotos y las piezas se reparten solas para llenar el país (más fotos, piezas más pequeñas). Mantén el dedo sobre una foto para **destacarla** (pieza más grande, hasta 10) y pulsa **Mezclar** para probar otro orden. Arrastra una foto sobre otra para cambiarlas de sitio. El título va debajo del mapa.
+- **Difuminado**: algunos estilos funden el borde de una foto con el color del fondo (Recuerdo difuminado, Fila con firma).
+- **Fondo con foto**: "Marco sobre su fondo" pone detrás la misma foto, ampliada y desenfocada. "Polaroids sobre foto" y "Polaroids que cruzan" usan de fondo la foto que elijas en **Ajustes > Foto de fondo** (esa foto no ocupa hueco).
+- **Imagen encima (sellos y logos)**: en **Ajustes > Añadir imagen encima** eliges un PNG con fondo transparente (un logo, una marca, un sello). Lo mueves con el dedo, cambias su tamaño pellizcando y ajustas la transparencia. Hasta 3. El filtro de color no lo cambia. El estilo Trofeo está pensado para poner uno en el centro.
+- **Marcos**: al exportar puedes elegir Sin marco, Galería (borde blanco y marco negro fino), Negro o Madera clara. En el carrusel, el marco va en cada lámina.
+
+En "Tres verticales" las esquinas redondeadas son parte del estilo, así que el deslizador **Esquinas** no las cambia; en los marcos y las polaroids la foto tiene esquinas rectas, como en papel.
+
 ## Publicarla en GitHub Pages
 
 GitHub Pages sirve gratis la app como una web. Pasos:
@@ -41,7 +53,7 @@ Un pack es un archivo `.json` dentro de la carpeta `packs/` con una lista de est
 3. Cada estilo tiene un `id` único (que no coincida con ningún otro, ni con los incluidos en la app) y un número `version`. Si cambias un estilo que ya existe, **sube su `version`**; si no, los móviles que ya lo tienen no se enteran.
 4. Sube los cambios al repositorio. Al abrir la app con conexión, los estilos nuevos aparecen en la pestaña **Nuevos**.
 
-Reglas: un pack pesa como máximo 200 KB; los fondos usan la gama grafito y hueso con el acento terracota (`#C8643C`); los carruseles usan solo el formato `4:5` y de 2 a 4 láminas. Los estilos que no cumplen las reglas se ignoran sin estropear el resto.
+Reglas: un pack pesa como máximo 200 KB; los fondos usan la gama grafito y hueso con el acento terracota (`#C8643C`); los carruseles usan solo el formato `4:5` y de 2 a 4 láminas. Los estilos que no cumplen las reglas se ignoran sin estropear el resto. Un estilo puede traer `layouts` (otra colocación de fotos y textos para un formato concreto, como en `src/styles/inspirados.js`), la forma de país, difuminados, fondo con foto y las letras incluidas, pero nunca imágenes, letras propias ni código.
 
 Si además cambias el código de la app (cualquier archivo de `src/`, `index.html`, etc.), sube el número de `SHELL_CACHE` en `sw-core.js` (por ejemplo de `collage-shell-v3` a `collage-shell-v4`) y ejecuta `node scripts/shell-hash.mjs` para actualizar la huella que comprueba `npm test`. Así los móviles descargan la versión nueva en vez de usar la guardada. Los packs no lo necesitan.
 
