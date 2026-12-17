@@ -25,7 +25,15 @@
 // color de fondo, foto de fondo, celdas (con fade), decoración. blur y radius de celda se escalan igual que
 // gap y radius: opts.width / (opts.refWidth || 1080).
 // opts.fonts = { title?, subtitle? }: id de FONTS elegido por el usuario para esa ranura (manda sobre la letra del estilo).
-// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas? }
+// opts = { width, height, gap, radius (px), background, palette? {frame, text}, filter, text?, caption? (cadena ya formateada), preview?, createCanvas?, selected? }
+// opts.selected: índice de la celda de la foto seleccionada; con preview se marca con un borde de acento (marcador, nunca se exporta).
+// Cada foto puede llevar photo.view.rotate (grados): se gira sobre el centro de su celda, dentro del recorte de la celda.
+// opts.collageScale (0..1, por defecto 0): tamaño del collage. 0 = como siempre; 1 = "Sin margen": la caja de las fotos (celdas,
+// marcos, mosaico y la decoración que se superpone a ellas) pasa a ocupar el área libre del lienzo (menos un margen del 1,5 % y
+// menos las franjas de títulos, pie, perforaciones y líneas que quedan fuera de las fotos, que no se mueven). El mapa es afín
+// (core/zoomfit.js planScene) y puede estirar la caja hasta un 15 %: las fotos se recolocan en su celda. Los mapas escalan por
+// igual. El color de fondo, la foto de fondo y los sellos no cambian. collageTransformFor da ese mapa para que los gestos y el
+// arrastre usen exactamente el mismo que el dibujo.
 // opts.filter = { id, intensity 0..1 } (una cadena antigua 'calido' equivale a intensidad 1).
 // El filtro se aplica UNA vez al collage completo (fondo, fotos y decoración): se
 // dibuja todo sin filtro en un lienzo intermedio (opts.createCanvas(w, h), por
@@ -50,10 +58,11 @@ import { computeCells, styleAt } from '../core/style.js';
 import { layoutCells, isShapeStyle, shapeRect, shapeInsetRect, uncoveredRings } from '../core/mosaic.js';
 import { shapePath } from '../core/geo.js';
 import { COUNTRIES } from '../data/countries.js';
-import { fitCover } from '../core/fit.js';
+import { fitCover, coverPlacement, normalizeRotate } from '../core/fit.js';
 import { filterCss } from '../core/filters.js';
 import { overlayRect } from '../core/overlays.js';
-import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot } from './decor.js';
+import { decorList, drawFrame, drawDecor, hasCaptionSlot, defaultCaptionSlot, decorBox, frameRect, perforationBand, mapDecor } from './decor.js';
+import { planScene, scaledCells, mapRect, isIdentity, IDENTITY, rotatedBounds } from '../core/zoomfit.js';
 
 // Paleta automática: el texto y los marcos toman los colores propuestos; el resto de la decoración no cambia.
 // Excepciones: el marco sólido (negro de "Marco sobre su fondo") es parte de la composición y no cambia; y un texto
@@ -244,9 +253,8 @@ function defaultCreateCanvas(w, h) {
 const ACENTO = '#C8643C';
 const LAND_ALPHA = 0.3; // tono de tierra de las islas sin pieza
 const pathCache = new Map(); // país + caja en px -> Path2D de la silueta (pocas entradas: vista previa y exportación)
-function silhouetteClip(ctx, style, W, H) {
+function silhouetteClip(ctx, style, rect) {
   const shape = COUNTRIES[style.shape.country];
-  const rect = shapeRect(style, W, H);
   if (typeof Path2D === 'function') {
     const key = `${shape.id}|${rect.x},${rect.y},${rect.w},${rect.h}`;
     let p = pathCache.get(key);
@@ -280,6 +288,108 @@ function decorColor(decor, bg) {
 }
 const featuredSet = (f) => (f instanceof Set ? f : new Set(Array.isArray(f) ? f : []));
 
+// Foto en su celda (ya recortada). Sin giro: recorte de origen, como siempre. Con giro (photo.view.rotate): se gira
+// alrededor del centro de la celda y se dibuja solo la parte de la foto que cubre la caja de la celda girada (con un
+// píxel de margen), así 100 fotos giradas no muestrean la foto entera.
+function drawPhoto(ctx, photo, cell) {
+  const rot = photo.view ? normalizeRotate(photo.view.rotate) : 0;
+  if (!rot) {
+    const s = fitCover(photo.width, photo.height, cell, photo.view);
+    ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
+    return;
+  }
+  const iw = photo.width, ih = photo.height;
+  const pl = coverPlacement(iw, ih, cell, photo.view);
+  const sx = Math.max(0, iw / 2 + pl.cx - pl.hx - 1), sy = Math.max(0, ih / 2 + pl.cy - pl.hy - 1);
+  const ex = Math.min(iw, iw / 2 + pl.cx + pl.hx + 1), ey = Math.min(ih, ih / 2 + pl.cy + pl.hy + 1);
+  if (!(ex > sx && ey > sy)) return;
+  ctx.save(); // el recorte de la celda ya está puesto; este save solo deshace el giro (el difuminado va sin girar)
+  ctx.translate(cell.x + cell.w / 2, cell.y + cell.h / 2);
+  ctx.rotate(pl.rad);
+  const k = pl.scale;
+  ctx.drawImage(photo.bitmap, sx, sy, ex - sx, ey - sy,
+    (sx - iw / 2 - pl.cx) * k, (sy - ih / 2 - pl.cy) * k, (ex - sx) * k, (ey - sy) * k);
+  ctx.restore();
+}
+
+// Decoración del estilo tal como se dibuja en este lienzo (con pie por defecto y paleta) y el texto de sus ranuras.
+function sceneDecor(base, opts) {
+  const { width: W, height: H } = opts;
+  const style = styleAt(base, W, H); // disposición propia del formato (layouts), si la tiene
+  const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
+  const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
+  const list = decorList(style);
+  if (caption && !hasCaptionSlot(list)) list.push(defaultCaptionSlot(opts.background || style.background));
+  return { style, text, decor: recolor(list, opts.palette) };
+}
+
+// Mapa afín del tamaño del collage para esta escena y qué decoración se mueve con las fotos (los textos se miden con ctx,
+// igual que al dibujarlos). Con collageScale 0 (o ausente) es la identidad y no mide nada.
+function sceneGeometry(ctx, scene, photos, opts) {
+  const none = { xf: IDENTITY, inside: new Set() };
+  const t = opts.collageScale;
+  const { width: W, height: H } = opts;
+  if (!(isNum(t) && t > 0) || !(W > 0) || !(H > 0)) return none;
+  const { style, text, decor } = scene;
+  const shaped = isShapeStyle(style);
+  const gap = isNum(opts.gap) ? opts.gap : 0;
+  const cells = shaped
+    ? layoutCells(style, W, H, { gap, count: Array.isArray(photos) ? photos.length : 0, featured: featuredSet(opts.featured) })
+    : computeCells(style, W, H, { gap });
+  const frames = decor.filter((d) => d.type === 'frame');
+  const rects = [];
+  cells.forEach((c, i) => {
+    if (!(c.w > 0 && c.h > 0)) return;
+    const rot = style.cells[i] && isNum(style.cells[i].rotate) ? style.cells[i].rotate : 0;
+    rects.push(rotatedBounds(c, rot));
+    for (const d of frames) {
+      const r = frameRect(d, c);
+      if (r) rects.push(rotatedBounds(r, rot, c.x + c.w / 2, c.y + c.h / 2));
+    }
+  });
+  // Silueta (con sus islas) y recuadro de Canarias también se llevan por el mapa: cuentan como parte de las fotos.
+  const shapeBoxes = shaped ? [shapeRect(style, W, H), shapeInsetRect(style, W, H)].filter((r) => r && r.w > 0 && r.h > 0) : [];
+  for (const r of shapeBoxes) rects.push(r);
+  const measured = decor.map((d) => {
+    if (d.type === 'text') { const b = decorBox(ctx, d, W, H, text, opts.fonts); return b ? { rects: [b] } : null; }
+    if (d.type === 'rule' && isNum(d.x) && isNum(d.y) && isNum(d.w) && d.w > 0) {
+      return { rects: [{ x: d.x * W, y: d.y * H, w: d.w * W, h: Math.max(2, W * 0.002) }] };
+    }
+    if (d.type === 'perforations') {
+      const band = perforationBand(d) * W;
+      if (!(band > 0)) return null;
+      return { rects: [...(d.side !== 'right' ? [{ x: 0, y: 0, w: band, h: H }] : []), ...(d.side !== 'left' ? [{ x: W - band, y: 0, w: band, h: H }] : [])] };
+    }
+    return null;
+  });
+  // Comprobación con lo que se dibuja de verdad (celdas y marcos llevados por el mapa, y luego girados): si algo se sale del
+  // lienzo, el tamaño se reduce hasta que quepa.
+  const fits = (xf) => {
+    const actual = [];
+    cells.forEach((c, i) => {
+      if (!(c.w > 0 && c.h > 0)) return;
+      const rot = style.cells[i] && isNum(style.cells[i].rotate) ? style.cells[i].rotate : 0;
+      const m = mapRect(c, xf);
+      actual.push(rotatedBounds(m, rot));
+      for (const d of frames) {
+        const r = frameRect(d, c);
+        if (r) actual.push(rotatedBounds(mapRect(r, xf), rot, m.x + m.w / 2, m.y + m.h / 2));
+      }
+    });
+    for (const r of shapeBoxes) actual.push(mapRect(r, xf));
+    return actual.every((r) => r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= W + 0.5 && r.y + r.h <= H + 0.5);
+  };
+  const plan = planScene({ W, H, t, rects, decor: measured, uniform: shaped, fits });
+  return { xf: plan.xf, inside: new Set([...plan.inside].map((i) => decor[i])) };
+}
+
+/** Mapa afín del tamaño del collage ({ sx, sy, tx, ty }; identidad con collageScale 0) para este estilo, fotos y opciones. */
+export function collageTransformFor(ctx, base, photos, opts) {
+  opts = opts || {};
+  if (!(isNum(opts.collageScale) && opts.collageScale > 0)) return IDENTITY;
+  return sceneGeometry(ctx, sceneDecor(base, opts), photos, opts).xf;
+}
+
 // part: 'all' (todo, sin filtro), 'content' (fondo, fotos y decoración) o
 // 'markers' (solo marcadores de vista previa de las celdas vacías).
 function drawLayer(ctx, base, photos, opts, part) {
@@ -288,11 +398,12 @@ function drawLayer(ctx, base, photos, opts, part) {
   const k = W / (isNum(opts.refWidth) && opts.refWidth > 0 ? opts.refWidth : REF_WIDTH);
   const bg = opts.background || style.background || '#1F1F1F';
   const radius = Number.isFinite(opts.radius) ? opts.radius : 0;
-  const caption = typeof opts.caption === 'string' ? opts.caption.trim() : '';
-  const text = caption ? { ...opts.text, caption } : { ...opts.text, caption: '' };
-  const list = decorList(style);
-  if (caption && !hasCaptionSlot(list)) list.push(defaultCaptionSlot(opts.background || style.background));
-  const decor = recolor(list, opts.palette);
+  const scene = sceneDecor(base, opts);
+  const { text } = scene;
+  const geo = sceneGeometry(ctx, scene, photos, opts);
+  const xf = geo.xf, mapped = !isIdentity(xf);
+  // La decoración que se superpone a las fotos se mueve con ellas; la demás queda donde está.
+  const decor = mapped ? scene.decor.map((d) => (geo.inside.has(d) ? mapDecor(d, xf, W, H) : d)) : scene.decor;
   const frames = decor.filter((d) => d.type === 'frame');
   const content = part !== 'markers';
   const markers = part !== 'content' && !!opts.preview;
@@ -305,20 +416,21 @@ function drawLayer(ctx, base, photos, opts, part) {
     const back = opts.backdropPhoto !== undefined ? opts.backdropPhoto : (Array.isArray(photos) ? photos[0] : null);
     if (bd && back && back.bitmap) drawBackdrop(ctx, back, W, H, (isNum(bd.blur) ? bd.blur : 0) * k, opts);
   }
-
   const shaped = isShapeStyle(style);
   const featured = shaped ? featuredSet(opts.featured) : null;
-  const cells = shaped
+  const rawCells = shaped
     ? layoutCells(style, W, H, { gap: opts.gap, count: Array.isArray(photos) ? photos.length : 0, featured })
     : computeCells(style, W, H, { gap: opts.gap });
+  const cells = scaledCells(rawCells, xf);
+  const shapeBox = shaped ? mapRect(shapeRect(style, W, H), xf) : null;
   if (shaped) {
     ctx.save();
-    silhouetteClip(ctx, style, W, H);
+    silhouetteClip(ctx, style, shapeBox);
     // Islas sin pieza (2 a 11 fotos): tono de tierra, para que el país se lea entero.
     const bare = content ? uncoveredRings(style.shape.country, Array.isArray(photos) ? photos.length : 0) : [];
     if (bare.length) {
       const shape = COUNTRIES[style.shape.country];
-      const rings = shapePath(shape, shapeRect(style, W, H));
+      const rings = shapePath(shape, shapeBox);
       ctx.save();
       ctx.globalAlpha = LAND_ALPHA;
       ctx.fillStyle = decorColor(decor, bg);
@@ -343,14 +455,13 @@ function drawLayer(ctx, base, photos, opts, part) {
       const cx = cell.x + cell.w / 2, cy = cell.y + cell.h / 2;
       ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
     }
-    if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell));
+    if (filled || opts.preview) frames.forEach((d) => drawFrame(ctx, d, cell, rawCells[i], xf));
     let own = style.cells[i] && isNum(style.cells[i].radius) ? style.cells[i].radius * k : radius;
     if (shaped) own = Math.min(own, 0.25 * Math.min(cell.w, cell.h)); // con 100 piezas, esquinas proporcionadas
     roundedPath(ctx, cell, own);
     if (filled) {
       ctx.clip();
-      const s = fitCover(photo.width, photo.height, cell, photo.view);
-      ctx.drawImage(photo.bitmap, s.sx, s.sy, s.sw, s.sh, cell.x, cell.y, cell.w, cell.h);
+      drawPhoto(ctx, photo, cell);
       if (style.cells[i] && style.cells[i].fade) drawFade(ctx, cell, style.cells[i].fade, bg);
     } else {
       ctx.fillStyle = 'rgba(128,128,128,0.18)';
@@ -361,7 +472,7 @@ function drawLayer(ctx, base, photos, opts, part) {
   if (shaped) ctx.restore();
 
   if (shaped && content) {
-    const inset = shapeInsetRect(style, W, H);
+    const inset = mapRect(shapeInsetRect(style, W, H), xf);
     if (inset) {
       ctx.save();
       ctx.lineWidth = Math.max(1, 1.5 * k);
@@ -381,6 +492,27 @@ function drawLayer(ctx, base, photos, opts, part) {
       roundedPath(ctx, { x: c.x + lw, y: c.y + lw, w: c.w - 2 * lw, h: c.h - 2 * lw }, Math.min(radius, 0.25 * Math.min(c.w, c.h)));
       ctx.stroke();
     });
+    ctx.restore();
+  }
+  // Foto seleccionada (opts.selected = índice de celda): borde de acento solo en la vista previa, nunca se exporta.
+  const sel = opts.selected;
+  if (markers && Number.isInteger(sel) && cells[sel] && Array.isArray(photos) && photos[sel] && photos[sel].bitmap) {
+    const c = cells[sel];
+    const rot = style.cells[sel] && Number.isFinite(style.cells[sel].rotate) ? style.cells[sel].rotate : 0;
+    ctx.save();
+    if (rot) {
+      const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+      ctx.translate(cx, cy); ctx.rotate((rot * Math.PI) / 180); ctx.translate(-cx, -cy);
+    }
+    ctx.lineWidth = Math.max(3, W / 90);
+    ctx.strokeStyle = ACENTO;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = ctx.lineWidth * 1.5;
+    const lw = ctx.lineWidth / 2;
+    let own = style.cells[sel] && isNum(style.cells[sel].radius) ? style.cells[sel].radius * k : radius;
+    if (shaped) own = Math.min(own, 0.25 * Math.min(c.w, c.h));
+    roundedPath(ctx, { x: c.x + lw, y: c.y + lw, w: c.w - 2 * lw, h: c.h - 2 * lw }, Math.max(0, own - lw));
+    ctx.stroke();
     ctx.restore();
   }
   ctx.restore();

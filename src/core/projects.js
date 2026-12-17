@@ -24,7 +24,11 @@ function cleanView(v) {
   if (!isObj(v)) return undefined;
   if (![v.zoom, v.panX, v.panY].every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
   const c = clampView(v);
-  return { zoom: c.zoom, panX: c.panX, panY: c.panY };
+  const out = { zoom: c.zoom, panX: c.panX, panY: c.panY };
+  // Giro opcional (proyectos antiguos no lo tienen): grados limitados a −180..180; 0 o inválido no se guarda.
+  const rotate = typeof v.rotate === 'number' && Number.isFinite(v.rotate) ? Math.min(180, Math.max(-180, v.rotate)) : 0;
+  if (rotate) out.rotate = rotate;
+  return out;
 }
 function cleanDate(ms) {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return undefined;
@@ -44,6 +48,7 @@ export function serializeState(state) {
     format: s.format,
     gap: s.gap,
     radius: s.radius,
+    collageScale: typeof s.collageScale === 'number' && Number.isFinite(s.collageScale) ? Math.min(1, Math.max(0, s.collageScale)) : 0,
     background: s.background ?? null,
     autoPalette: !!s.autoPalette,
     filter: s.filter ? { id: s.filter.id, intensity: s.filter.intensity } : undefined,
@@ -59,7 +64,10 @@ export function serializeState(state) {
     photos: (s.photos || []).map((p) => {
       const out = { id: p.id, width: p.width, height: p.height };
       if (typeof p.name === 'string') out.name = p.name;
-      if (p.view) out.view = { zoom: p.view.zoom, panX: p.view.panX, panY: p.view.panY };
+      if (p.view) {
+        out.view = { zoom: p.view.zoom, panX: p.view.panX, panY: p.view.panY };
+        if (typeof p.view.rotate === 'number' && Number.isFinite(p.view.rotate) && p.view.rotate !== 0) out.view.rotate = p.view.rotate;
+      }
       const t = p.date instanceof Date ? p.date.getTime() : NaN;
       if (Number.isFinite(t)) out.date = t;
       return out;
@@ -101,6 +109,7 @@ export function restoreState(data, photos, builtin = BUILTIN_STYLES, carousel = 
 
   state.gap = num(d.gap, 0, 40, base.gap);
   state.radius = num(d.radius, 0, 48, base.radius);
+  state.collageScale = typeof d.collageScale === 'number' && Number.isFinite(d.collageScale) ? Math.min(1, Math.max(0, d.collageScale)) : 0;
   state.background = typeof d.background === 'string' && /^#[0-9a-f]{3,8}$/i.test(d.background) ? d.background : null;
   state.autoPalette = d.autoPalette === true;
   state.palette = null; // se recalcula de las fotos

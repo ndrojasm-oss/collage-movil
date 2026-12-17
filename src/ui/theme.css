@@ -296,3 +296,23 @@ input[type="range"]:disabled { opacity: 0.35; }
 .ov-body > label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--hueso-2); }
 .ov-body > label output { font-weight: 500; color: var(--hueso-3); }
 .ov-rm { min-height: 44px; padding: 0 14px; font-size: 14px; }
+/* Panel de la foto seleccionada (Giro, Enderezar, Restablecer) */
+.photo-panel { margin-top: 14px; padding: 12px 14px 14px; border: 1px solid var(--linea); border-left: 3px solid var(--acento); border-radius: var(--r-l); background: var(--grafito-2); }
+.photo-panel[hidden] { display: none; }
+.photo-panel .note { margin-top: 10px; }
+
+/* Tamaño del collage: etiquetas en los extremos del control */
+.range-ends { display: flex; justify-content: space-between; color: var(--hueso-3); font-size: 12px; margin-top: 2px; }
+
+/* Ampliar: edición a pantalla completa (la vista de zoom no se guarda) */
+.btn-expand { width: 100%; margin-top: 10px; }
+.expand { position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; height: 100dvh; background: var(--grafito); }
+.expand-bar { display: flex; align-items: center; gap: 12px; padding: calc(var(--safe-t) + 8px) 16px 8px; }
+.expand-hint { flex: 1; margin: 0; color: var(--hueso-3); font-size: 13px; line-height: 1.3; }
+.expand-fit { flex: 0 0 auto; min-height: 48px; min-width: 80px; }
+.expand-done { flex: 0 0 auto; min-height: 48px; min-width: 96px; }
+.expand-holder { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #16171A; }
+.expand-holder canvas { display: block; touch-action: none; }
+.expand-dock { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 16px calc(var(--safe-b) + 12px); background: rgba(30, 31, 34, 0.96); border-top: 1px solid var(--linea); max-height: 45dvh; overflow-y: auto; }
+.expand-dock:has(#photo-panel[hidden]) { display: none; }
+.expand-dock .photo-panel { margin: 8px 0 0; }

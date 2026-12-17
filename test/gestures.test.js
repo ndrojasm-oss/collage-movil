@@ -128,3 +128,54 @@ test('mapas: pulsación larga de ~450 ms para destacar y 10 px de tolerancia', a
   assert.equal(exceedsTolerance(0, 0, 6, 6, FEATURE_MOVE_PX), false);
   assert.equal(exceedsTolerance(0, 0, 8, 7, FEATURE_MOVE_PX), true);
 });
+
+/* ---------- Giro con dos dedos ---------- */
+import { coverPlacement } from '../src/core/fit.js';
+import { pinchRotate, angleDelta, ROTATE_DEADZONE_DEG } from '../src/ui/gestures.js';
+
+// Punto de la foto (px desde su centro) bajo el punto (px) de la celda dado en fracción 0..1.
+function under(iw, ih, cell, view, a) {
+  const pl = coverPlacement(iw, ih, cell, view);
+  const px = (a.x - 0.5) * cell.w, py = (a.y - 0.5) * cell.h;
+  const c = Math.cos(-pl.rad), s = Math.sin(-pl.rad);
+  return { x: pl.cx + (c * px - s * py) / pl.scale, y: pl.cy + (s * px + c * py) / pl.scale };
+}
+
+test('setPhotoView conserva el giro', () => {
+  const out = setPhotoView([{ id: 'a' }], 0, { zoom: 2, panX: 0, panY: 0, rotate: 15 });
+  assert.deepEqual(out[0].view, { zoom: 2, panX: 0, panY: 0, rotate: 15 });
+});
+
+test('pinchRotate gira y escala a la vez manteniendo el punto bajo los dedos', () => {
+  const cell = { x: 0, y: 0, w: 300, h: 300 };
+  const view = { zoom: 2, panX: 0.1, panY: -0.1, rotate: 10 };
+  const a = { x: 0.5, y: 0.5 };
+  const next = pinchRotate(1600, 1200, cell, view, 1.2, 20, a);
+  near(next.rotate, 30);
+  near(next.zoom, 2.4);
+  const b = under(1600, 1200, cell, view, a), c = under(1600, 1200, cell, next, a);
+  near(b.x, c.x, 'x'); near(b.y, c.y, 'y');
+});
+
+test('pinchRotate sin giro equivale a zoomAround', () => {
+  const cell = { x: 0, y: 0, w: 100, h: 100 };
+  const view = { zoom: 1.5, panX: 0.3, panY: -0.2 };
+  assert.deepEqual(pinchRotate(800, 600, cell, view, 2, 0, { x: 0.25, y: 0.75 }), zoomAround(800, 600, cell, view, 2, { x: 0.25, y: 0.75 }));
+});
+
+test('angleDelta: diferencia de ángulo en grados entre dos pares de dedos, en −180..180', () => {
+  near(angleDelta({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 10 }), 90);
+  near(angleDelta({ x: 0, y: 0 }, { x: -10, y: 1 }, { x: 0, y: 0 }, { x: -10, y: -1 }), 2 * Math.atan2(1, 10) * 180 / Math.PI);
+  assert.ok(ROTATE_DEADZONE_DEG >= 2 && ROTATE_DEADZONE_DEG <= 5);
+});
+
+test('panDeltaForDrag con giro: la foto sigue al dedo', () => {
+  const cell = { x: 0, y: 0, w: 200, h: 300 };
+  const view = { zoom: 2.5, panX: 0, panY: 0, rotate: 37 };
+  const before = under(1600, 1200, cell, view, { x: 0.5, y: 0.5 });
+  const d = panDeltaForDrag(1600, 1200, cell, view, 12, -7);
+  const moved = { ...view, panX: view.panX + d.x, panY: view.panY + d.y };
+  // el punto que estaba en el centro está ahora 12 px a la derecha y 7 px arriba
+  const after = under(1600, 1200, cell, moved, { x: 0.5 + 12 / cell.w, y: 0.5 - 7 / cell.h });
+  near(before.x, after.x, 'x'); near(before.y, after.y, 'y');
+});

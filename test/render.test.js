@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderCollage } from '../src/ui/render.js';
+import { renderCollage, collageTransformFor } from '../src/ui/render.js';
 import { BUILTIN_STYLES } from '../src/styles/builtin.js';
+import { INSPIRED_STYLES } from '../src/styles/inspirados.js';
 
 function fakeCtx({ roundRect = true } = {}) {
   const calls = [];
@@ -830,4 +831,209 @@ test('el fondo con foto se dibuja centrado sin el encuadre (view) de la foto: vi
   const m = Math.ceil(10 * 3);
   const c2 = fitCover(400, 300, { w: 1080 + 2 * m, h: 1350 + 2 * m });
   assert.deepEqual(d.slice(2, 6), [c2.sx, c2.sy, c2.sw, c2.sh]);
+});
+
+/* ---------- Giro de cada foto en su hueco ---------- */
+import { computeCells } from '../src/core/style.js';
+
+test('render aplica el giro alrededor del centro del hueco dentro del recorte', () => {
+  const ctx = fakeCtx();
+  const rotated = { ...photo(), view: { zoom: 1, panX: 0, panY: 0, rotate: 30 } };
+  renderCollage(ctx, plain, [rotated, photo()], { ...base, radius: 24 });
+  const cell = computeCells(plain, base.width, base.height, { gap: base.gap })[0];
+  const n = names(ctx);
+  const iClip = n.indexOf('clip');
+  const iTr = n.indexOf('translate');
+  const iRot = n.indexOf('rotate');
+  const iImg = n.indexOf('drawImage');
+  assert.ok(iClip >= 0 && iClip < iTr && iTr < iRot && iRot < iImg, n.join());
+  assert.deepEqual(ctx.calls[iTr].slice(1), [cell.x + cell.w / 2, cell.y + cell.h / 2]);
+  assert.ok(Math.abs(ctx.calls[iRot][1] - Math.PI / 6) < 1e-12);
+  // la imagen se dibuja centrada en el origen girado (destino alrededor de 0,0) y cubre el hueco girado
+  const d = ctx.calls[iImg];
+  const [dx, dy, dw, dh] = d.slice(6, 10);
+  assert.ok(dx < 0 && dy < 0 && dx + dw > 0 && dy + dh > 0);
+  const rad = Math.PI / 6;
+  const bw = cell.w * Math.cos(rad) + cell.h * Math.sin(rad), bh = cell.w * Math.sin(rad) + cell.h * Math.cos(rad);
+  assert.ok(dw >= bw - 1e-6 && dh >= bh - 1e-6, `${dw}x${dh} < ${bw}x${bh}`);
+  // la segunda foto, sin giro, sigue con el recorte de siempre (9 argumentos, destino = celda)
+  const second = ctx.calls.filter((c) => c[0] === 'drawImage')[1];
+  const cell2 = computeCells(plain, base.width, base.height, { gap: base.gap })[1];
+  assert.deepEqual(second.slice(6), [cell2.x, cell2.y, cell2.w, cell2.h]);
+  assert.equal(n.filter((x) => x === 'rotate').length, 1);
+});
+
+test('una foto con rotate 0 se dibuja exactamente igual que sin rotate', () => {
+  const a = fakeCtx(), b = fakeCtx();
+  renderCollage(a, plain, [{ ...photo(), view: { zoom: 1.3, panX: 0.2, panY: 0 } }], base);
+  renderCollage(b, plain, [{ ...photo(), view: { zoom: 1.3, panX: 0.2, panY: 0, rotate: 0 } }], base);
+  assert.deepEqual(a.calls, b.calls);
+});
+
+test('el borde de la foto seleccionada solo sale en la vista previa', () => {
+  const pre = fakeCtx(); renderCollage(pre, plain, [photo(), photo()], { ...base, preview: true, selected: 1 });
+  const exp = fakeCtx(); renderCollage(exp, plain, [photo(), photo()], { ...base, selected: 1 });
+  const none = fakeCtx(); renderCollage(none, plain, [photo(), photo()], { ...base, preview: true });
+  assert.equal(names(exp).filter((x) => x === 'stroke').length, 0);
+  assert.equal(names(none).filter((x) => x === 'stroke').length, 0);
+  assert.equal(names(pre).filter((x) => x === 'stroke').length, 1);
+  assert.ok(names(pre).lastIndexOf('stroke') > names(pre).lastIndexOf('drawImage'));
+});
+
+/* ---------- Tamaño del collage (opts.collageScale) ---------- */
+// Lienzo que sigue la matriz (translate/scale/rotate/save/restore) y guarda las cajas ya en coordenadas de lienzo:
+// celdas (roundRect), textos (fillText con medida simulada) y rellenos.
+function matCtx() {
+  const ctx = fakeCtx();
+  let m = [1, 0, 0, 1, 0, 0]; const stack = [];
+  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  const pt = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const box = (x, y, w, h) => { const p = [pt(x, y), pt(x + w, y), pt(x, y + h), pt(x + w, y + h)]; return { x0: Math.min(...p.map((q) => q[0])), y0: Math.min(...p.map((q) => q[1])), x1: Math.max(...p.map((q) => q[0])), y1: Math.max(...p.map((q) => q[1])) }; };
+  ctx.boxes = { image: [], text: [], fill: [], cell: [] };
+  ctx.createLinearGradient = () => ({ addColorStop() {} });
+  ctx.save = () => stack.push(m.slice());
+  ctx.restore = () => { m = stack.pop() || m; };
+  ctx.translate = (x, y) => { m = mul(m, [1, 0, 0, 1, x, y]); };
+  ctx.scale = (x, y) => { ctx.calls.push(['scale', x, y]); m = mul(m, [x, 0, 0, y, 0, 0]); };
+  ctx.rotate = (a) => { m = mul(m, [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0]); };
+  ctx.roundRect = (x, y, w, h) => { ctx.boxes.cell.push(box(x, y, w, h)); };
+  ctx.drawImage = (img, ...a) => { const d = a.length === 8 ? a.slice(4) : a.slice(0, 4); ctx.boxes.image.push(box(...d)); };
+  ctx.fillRect = (x, y, w, h) => { ctx.boxes.fill.push({ ...box(x, y, w, h), style: ctx.fillStyle }); };
+  ctx.fillText = (str, x, y) => {
+    const px = Number(/(\d+(?:\.\d+)?)px/.exec(ctx.font)[1]); const w = ctx.measureText(str).width;
+    const x0 = ctx.textAlign === 'right' ? x - w : ctx.textAlign === 'center' ? x - w / 2 : x;
+    ctx.boxes.text.push(box(x0, y, w, px * 1.2));
+  };
+  return ctx;
+}
+const inside = (b, W, H) => b.x0 >= -0.5 && b.y0 >= -0.5 && b.x1 <= W + 0.5 && b.y1 <= H + 0.5;
+const hit = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+const area = (list) => {
+  const u = list.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
+  return (u.x1 - u.x0) * (u.y1 - u.y0);
+};
+const LONGT = { title: 'Un título larguísimo que tiene que encogerse para caber en el lienzo entero sin salirse', subtitle: 'Sub' };
+const dims = (st, fmt) => ({ '9:16': [1080, 1920], '4:5': [1080, 1350], '1:1': [1080, 1080] }[fmt]);
+const photosFor = (n = 12) => Array.from({ length: n }, () => photo());
+
+test('collageScale 0 deja el dibujo idéntico (sin escalar ni mover)', () => {
+  for (const st of [S('editorial'), S('rejilla-4'), plain]) {
+    const a = fakeCtx(), b = fakeCtx();
+    renderCollage(a, st, [photo(), photo(), photo()], { ...base, text: { title: 'Hola' } });
+    renderCollage(b, st, [photo(), photo(), photo()], { ...base, text: { title: 'Hola' }, collageScale: 0 });
+    assert.deepEqual(b.calls, a.calls);
+  }
+});
+
+test('a Tamaño 1 las fotos ocupan más, nada sale del lienzo y los textos no pisan fotos que antes no pisaban (todos los estilos)', () => {
+  const rows = [];
+  for (const st of BUILTIN_STYLES.concat(INSPIRED_STYLES.filter((s) => !s.shape))) {
+    for (const fmt of st.formats) {
+      for (const cap of [false, true]) {
+        const [W, H] = dims(st, fmt);
+        const o = { ...base, width: W, height: H, text: LONGT, caption: cap ? '12 jul 2024' : '' };
+        const ph = photosFor(st.cells.length);
+        const c0 = matCtx(); renderCollage(c0, st, ph, o);
+        const c1 = matCtx(); renderCollage(c1, st, ph, { ...o, collageScale: 1 });
+        const id = `${st.id} ${fmt}${cap ? ' +pie' : ''}`;
+        const bg = c1.boxes.fill[0];
+        assert.deepEqual([bg.x0, bg.y0, bg.x1, bg.y1], [0, 0, W, H], `${id}: el fondo ocupa todo el lienzo`);
+        for (const b of [...c1.boxes.cell, ...c1.boxes.text]) assert.ok(inside(b, W, H), `${id}: fuera del lienzo ${JSON.stringify(b)}`);
+        // Marcos (solid y polaroid, también girados): su relleno tampoco sale del lienzo.
+        for (const b of c1.boxes.fill.slice(1)) assert.ok(inside(b, W, H), `${id}: un marco sale del lienzo ${JSON.stringify(b)}`);
+        assert.equal(c1.boxes.text.length, c0.boxes.text.length);
+        c1.boxes.text.forEach((tb, i) => {
+          const was = c0.boxes.cell.some((cb) => hit(c0.boxes.text[i], cb));
+          if (!was) assert.ok(!c1.boxes.cell.some((cb) => hit(tb, cb)), `${id}: un texto pisa una foto`);
+        });
+        const g = area(c1.boxes.cell) / area(c0.boxes.cell);
+        assert.ok(g >= 0.999, `${id}: encoge (${g})`);
+        rows.push({ id, g });
+      }
+    }
+  }
+  // Sin pie, los estilos con margen a su alrededor crecen de verdad (los que ya llenan el lienzo, como portada, no).
+  const grew = rows.filter((r) => !r.id.includes('pie') && r.g >= 1.05).length;
+  const free = rows.filter((r) => !r.id.includes('pie')).length;
+  assert.ok(grew >= free * 0.9, `solo ${grew} de ${free} estilos crecen`);
+});
+
+test('el collage llena el ancho o el alto libre (Cuarteto 4:5 sin pie)', () => {
+  const st = S('rejilla-4');
+  const c1 = matCtx(); renderCollage(c1, st, photosFor(4), { ...base, collageScale: 1 });
+  const u = c1.boxes.cell.reduce((a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }));
+  const e = 0.015 * 1080;
+  assert.ok(Math.abs(u.x0 - e) < 1.5 && Math.abs(1080 - e - u.x1) < 1.5, 'llena el ancho');
+});
+
+test('los sellos no se escalan', () => {
+  const ov = { bitmap: { id: 'o' }, width: 100, height: 100, x: 0.5, y: 0.5, scale: 0.3, opacity: 1 };
+  const a = matCtx(), b = matCtx();
+  renderCollage(a, S('rejilla-4'), [photo()], { ...base, overlays: [ov] });
+  renderCollage(b, S('rejilla-4'), [photo()], { ...base, overlays: [ov], collageScale: 1 });
+  assert.deepEqual(b.boxes.image.at(-1), a.boxes.image.at(-1));
+});
+
+test('collageTransformFor: identidad con 0 y el mismo mapa que usa el dibujo con 1', async () => {
+  const { collageTransformFor } = await import('../src/ui/render.js');
+  const { scaledCells, isIdentity } = await import('../src/core/zoomfit.js');
+  const { computeCells } = await import('../src/core/style.js');
+  const st = S('rejilla-4');
+  assert.ok(isIdentity(collageTransformFor(fakeCtx(), st, [], { ...base, collageScale: 0 })));
+  const xf = collageTransformFor(fakeCtx(), st, [], { ...base, collageScale: 1 });
+  assert.ok(xf.sx > 1.03 && xf.sy > 1.03);
+  const c = matCtx(); renderCollage(c, st, photosFor(4), { ...base, collageScale: 1 });
+  const want = scaledCells(computeCells(st, 1080, 1350, { gap: 20 }), xf)[0];
+  const got = c.boxes.cell[0];
+  assert.ok(Math.abs(got.x0 - want.x) < 0.01 && Math.abs(got.y1 - (want.y + want.h)) < 0.01);
+});
+
+test('un mapa crece por igual hasta llenar el ancho o el alto libre y cabe en el lienzo', () => {
+  const map = INSPIRED_STYLES.find((s) => s.shape && s.shape.country === 'colombia');
+  assert.ok(map);
+  for (const [W, H] of [[1080, 1350], [1080, 1920]]) {
+    const o = { ...base, width: W, height: H };
+    const a = matCtx(); renderCollage(a, map, photosFor(30), o);
+    const b = matCtx(); renderCollage(b, map, photosFor(30), { ...o, collageScale: 1 });
+    for (const x of b.boxes.cell) assert.ok(inside(x, W, H));
+    const ua = a.boxes.cell, ub = b.boxes.cell;
+    const wa = Math.max(...ua.map((x) => x.x1)) - Math.min(...ua.map((x) => x.x0));
+    const wb = Math.max(...ub.map((x) => x.x1)) - Math.min(...ub.map((x) => x.x0));
+    const ha = Math.max(...ua.map((x) => x.y1)) - Math.min(...ua.map((x) => x.y0));
+    const hb = Math.max(...ub.map((x) => x.y1)) - Math.min(...ub.map((x) => x.y0));
+    assert.ok(Math.abs(wb / wa - hb / ha) < 0.01, 'escala igual en x e y');
+    assert.ok(wb >= wa - 0.5 && hb >= ha - 0.5);
+  }
+});
+
+test('mapa de España con Tamaño al máximo: silueta, islas y recuadro de Canarias caben y no pisan el título', async () => {
+  const { shapeRect: sRect, shapeInsetRect: sInset } = await import('../src/core/mosaic.js');
+  const { shapePath: sPath } = await import('../src/core/geo.js');
+  const { COUNTRIES: C } = await import('../src/data/countries.js');
+  const { mapRect: mRect } = await import('../src/core/zoomfit.js');
+  const spain = INSPIRED_STYLES.find((s) => s.shape && s.shape.country === 'espana');
+  const col = INSPIRED_STYLES.find((s) => s.shape && s.shape.country === 'colombia');
+  assert.ok(spain && col);
+  for (const [style, country] of [[spain, 'espana'], [col, 'colombia']]) {
+    for (const fmt of ['4:5', '9:16']) {
+      for (const n of [3, 8]) {
+        const [W, H] = dims(null, fmt);
+        const o = { ...base, width: W, height: H, text: LONGT, collageScale: 1 };
+        const c = matCtx(); renderCollage(c, style, photosFor(n), o);
+        const xf = collageTransformFor(matCtx(), style, photosFor(n), o);
+        const where = `${country} ${fmt} n=${n} s=${xf.sx.toFixed(3)}`;
+        const rect = sRect(style, W, H);
+        const pts = sPath(C[country], mRect(rect, xf)).flat();
+        for (const [x, y] of pts) assert.ok(x >= -0.5 && y >= -0.5 && x <= W + 0.5 && y <= H + 0.5, `${where}: punto fuera (${x.toFixed(0)},${y.toFixed(0)})`);
+        const ins = sInset(style, W, H);
+        if (ins) {
+          const m = mRect(ins, xf);
+          assert.ok(m.x >= -0.5 && m.y >= -0.5 && m.x + m.w <= W + 0.5 && m.y + m.h <= H + 0.5, `${where}: recuadro fuera`);
+          const b = { x0: m.x, y0: m.y, x1: m.x + m.w, y1: m.y + m.h };
+          for (const t of c.boxes.text) assert.ok(!hit(b, t), `${where}: recuadro pisa un texto`);
+        }
+      }
+    }
+  }
 });

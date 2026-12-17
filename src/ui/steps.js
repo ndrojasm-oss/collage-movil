@@ -6,6 +6,7 @@ import { INSPIRED_STYLES, INSPIRED_CAROUSEL } from '../styles/inspirados.js';
 import { isFilterId, clampIntensity } from '../core/filters.js';
 import { formatCaption } from '../core/exifdate.js';
 import { focusToView } from '../core/smartcrop.js';
+import { normalizeRotate } from '../core/fit.js';
 import { isFontId } from '../core/fonts.js';
 import { isFrameId } from '../core/frames.js';
 import { styleCapacity, isShapeStyle, MAX_FEATURED } from '../core/mosaic.js';
@@ -37,6 +38,7 @@ export function createState(styles = BUILTIN_STYLES) {
     format: '9:16',
     gap: 12,
     radius: 12,
+    collageScale: 0,  // tamaño del collage: 0 = con margen (como siempre) .. 1 = sin margen
     background: null, // null = fondo propio del estilo
     autoPalette: false, // proponer fondo, marco y texto según las fotos
     palette: null,      // { background, frame, text } calculada de las fotos
@@ -47,6 +49,7 @@ export function createState(styles = BUILTIN_STYLES) {
     exportFrame: 'none', // marco al exportar (core/frames.js); no afecta a la vista de Ajustes
     overlays: [],       // sellos: imágenes encima del collage (no son fotos; ver core/overlays.js)
     featured: new Set(), // ids de fotos destacadas en los mapas (pieza de 2x2; máx. 10)
+    selectedPhotoId: null, // foto tocada en Ajustes (panel Giro); solo de interfaz, nunca se guarda
     ...(first && !first.formats.includes('9:16') ? { format: first.formats[0] } : {}),
   };
 }
@@ -79,6 +82,7 @@ export function addPhotos(state, photos) {
 export function removePhoto(state, id) {
   const next = { ...state, photos: state.photos.filter((p) => p.id !== id) };
   if (state.backdropPhotoId === id) next.backdropPhotoId = null;
+  if (state.selectedPhotoId === id) next.selectedPhotoId = null;
   if (state.featured && state.featured.has(id)) {
     next.featured = new Set(state.featured);
     next.featured.delete(id);
@@ -225,6 +229,13 @@ export function setSlides(state, slides, carousel = CAROUSEL_STYLES) {
 export function setCarouselStyle(state, styleId, carousel = CAROUSEL_STYLES) {
   const style = carouselStylesFor(state.slides, carousel).find((s) => s.id === styleId);
   return style && state.mode === 'carrusel' ? { ...state, styleId } : state;
+}
+
+// Tamaño del collage (0 = con margen, 1 = sin margen). No numérico -> sin cambios; el resto se limita a 0..1.
+export function setCollageScale(state, value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return state;
+  const collageScale = Math.min(1, Math.max(0, value));
+  return state.collageScale === collageScale ? state : { ...state, collageScale };
 }
 
 export function setOption(state, key, value) {
@@ -377,7 +388,9 @@ export function applySmartCrop(state, foci, cells) {
     if (!focus || !cell) return p;
     if (!previous.some((e) => e.id === p.id)) previous.push({ id: p.id, view: p.view });
     changed++;
-    return { ...p, view: focusToView(focus, p.width, p.height, cell) };
+    const view = focusToView(focus, p.width, p.height, cell);
+    const rotate = normalizeRotate(p.view && p.view.rotate); // el corte encuadra; el giro de la foto se conserva
+    return { ...p, view: rotate ? { ...view, rotate } : view };
   });
   if (!changed) return state;
   return { ...state, photos, smartCropUndo: previous };
@@ -391,7 +404,48 @@ export function undoSmartCrop(state) {
     if (!byId.has(p.id)) return p;
     const { view, ...rest } = p;
     const old = byId.get(p.id);
-    return old ? { ...rest, view: old } : rest;
+    const rotate = normalizeRotate(view && view.rotate); // el giro de ahora manda: solo se deshace el encuadre
+    if (!old) return rotate ? { ...rest, view: { zoom: 1, panX: 0, panY: 0, rotate } } : rest;
+    const { rotate: _gone, ...frame } = old;
+    return { ...rest, view: rotate ? { ...frame, rotate } : frame };
   });
   return { ...state, photos, smartCropUndo: null };
+}
+
+/* ---------- Giro de cada foto en su hueco ---------- */
+// Seleccionar una foto (tocarla en la vista previa): id de una foto existente o null para quitar la selección.
+export function selectPhoto(state, id) {
+  const ok = id != null && state.photos.some((p) => p.id === id);
+  const selectedPhotoId = ok ? id : null;
+  return state.selectedPhotoId === selectedPhotoId ? state : { ...state, selectedPhotoId };
+}
+
+function withView(state, id, make) {
+  const i = state.photos.findIndex((p) => p.id === id);
+  if (i < 0) return state;
+  const photos = state.photos.slice();
+  const { view, ...rest } = photos[i];
+  const next = make(view);
+  photos[i] = next ? { ...rest, view: next } : rest;
+  return { ...state, photos };
+}
+
+// Giro en grados (se lleva a −180..180). Solo cambia el giro: el zoom guardado no se toca, así que al volver a 0°
+// la foto recupera su tamaño (el aumento mínimo para cubrir el hueco girado se aplica al dibujar).
+export function setPhotoRotation(state, id, deg) {
+  const rotate = normalizeRotate(deg);
+  return withView(state, id, (view) => {
+    const v = { zoom: 1, panX: 0, panY: 0, ...(view || {}) };
+    delete v.rotate;
+    if (rotate) v.rotate = rotate;
+    return v;
+  });
+}
+
+// Enderezar: giro a 0°, sin tocar zoom ni encuadre.
+export const straightenPhoto = (state, id) => setPhotoRotation(state, id, 0);
+
+// Restablecer: deshace mover, zoom y giro de esa foto (vista centrada por defecto).
+export function resetPhotoView(state, id) {
+  return withView(state, id, () => undefined);
 }
